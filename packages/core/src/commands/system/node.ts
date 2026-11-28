@@ -2122,7 +2122,7 @@ function createNodeImpl(kernelOrPortRegistry?: Kernel | Map<number, VirtualReque
 			return 1;
 		} finally {
 			// node -p prints its value as the process exits, after whatever the code started.
-			if (printed) nodeConsole.log(printed.value);
+			if (printed) (nodeConsole.log as (...a: unknown[]) => void)(printed.value);
 			for (const k of Object.keys(savedHelpers)) ga[k] = savedHelpers[k];
 			if (!isRealNode) {
 				ga.process = savedProcess;
