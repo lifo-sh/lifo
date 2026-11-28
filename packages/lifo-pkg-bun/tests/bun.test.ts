@@ -1,14 +1,15 @@
-// bun and bunx in a box: Bun's CLI mapped onto Lifo's npm, npx and node (commands/system/bun.ts),
-// and TypeScript/JSX files in node, which `bun <file>` relies on (node-compat/typescript.ts).
+// bun and bunx in a box: Bun's CLI on the box's npm, npx and node, through its shell.
 import { describe, it, expect } from 'vitest';
-import { Sandbox } from '../../src/sandbox/Sandbox.js';
-import { parseDotEnv, BUN_VERSION } from '../../src/commands/system/bun.js';
-import { stripJsonComments, jsxOptionsFromTsconfig } from '../../src/node-compat/typescript.js';
+import { Sandbox } from '@lifo-sh/core';
+import bun, { bunx, parseDotEnv, initializerPackage, quote, BUN_VERSION } from '../src/index.js';
+import bunxEntry from '../src/bunx.js';
 
 const APP = '/home/user/app';
 
 async function box(files: Record<string, string>) {
 	const b = await Sandbox.create({ persist: false });
+	b.commands.register('bun', bun);
+	b.commands.register('bunx', bunx);
 	for (const [path, content] of Object.entries(files)) {
 		const full = `${APP}/${path}`;
 		await b.fs.mkdir(full.slice(0, full.lastIndexOf('/')), { recursive: true });
@@ -17,45 +18,6 @@ async function box(files: Record<string, string>) {
 	return b;
 }
 
-describe('TypeScript files in node', () => {
-	it('strips types, compiles enums, and resolves imports TypeScript-style', async () => {
-		const b = await box({
-			'main.ts': [
-				`import { greet, type Greeting } from './greet';`,
-				`import { add } from './math.js';`,
-				`enum Color { Red, Green }`,
-				`interface Point { x: number; y: number }`,
-				`const p: Point = { x: 1, y: 2 };`,
-				`const g: Greeting = greet('box');`,
-				`console.log(g, add(p.x, p.y), Color.Green, Color[0], (p as Point).x satisfies number);`,
-			].join('\n'),
-			'greet.ts': `export type Greeting = string;\nexport function greet(name: string): Greeting { return \`hi \${name}\`; }\n`,
-			'math.ts': `export const add = (a: number, b: number): number => a + b;\n`,
-		});
-		const r = await b.commands.run(`cd ${APP} && node main.ts`);
-		expect(r.stderr).toBe('');
-		expect(r.stdout).toBe('hi box 3 1 Red 1\n');
-	});
-
-	it('runs .mts as an ES module and .tsx with the JSX factory from tsconfig.json', async () => {
-		const b = await box({
-			'esm.mts': `const n: number = await Promise.resolve(42);\nconsole.log(typeof require, n);\n`,
-			'tsconfig.json': `{\n  // comments and trailing commas, as tsconfig allows\n  "compilerOptions": { "jsx": "react", "jsxFactory": "h", },\n}\n`,
-			'view.tsx': `const h = (tag: string, props: object | null, ...kids: unknown[]) => \`<\${tag}>\${kids.join('')}</\${tag}>\`;\nconst name: string = 'box';\nconsole.log(<b>hi {name}</b>);\n`,
-		});
-		const esm = await b.commands.run(`cd ${APP} && node esm.mts`);
-		expect(esm.stdout).toBe('function 42\n');
-		const tsx = await b.commands.run(`cd ${APP} && node view.tsx`);
-		expect(tsx.stderr).toBe('');
-		expect(tsx.stdout).toBe('<b>hi box</b>\n');
-	});
-
-	it('reads tsconfig JSX options from JSONC', () => {
-		expect(stripJsonComments('{"a": "x // not a comment", /* c */ "b": [1, 2,], }')).toBe('{"a": "x // not a comment",  "b": [1, 2] }');
-		expect(jsxOptionsFromTsconfig('{"compilerOptions": {"jsx": "react-jsx", "jsxImportSource": "preact"}}')).toEqual({ importSource: 'preact' });
-	});
-});
-
 describe('bun', () => {
 	it('prints its version and help', async () => {
 		const b = await box({});
@@ -63,17 +25,20 @@ describe('bun', () => {
 		const help = await b.commands.run('bun --help');
 		expect(help.exitCode).toBe(0);
 		expect(help.stdout).toContain('Usage: bun <command>');
+		expect(bunxEntry).toBe(bunx);
 	});
 
 	it('runs a TypeScript file directly, with the .env files loaded and bun as the user agent', async () => {
 		const b = await box({
 			'index.ts': `const who: string = process.env.WHO ?? 'nobody';\nconsole.log(\`hello \${who}\`, process.env.LEVEL, process.env.npm_config_user_agent?.split(' ')[0], process.argv.slice(2).join(','));\n`,
 			'.env': 'WHO=env\nLEVEL=base # a comment\n',
-			'.env.local': 'WHO="local file"\n',
+			'.env.local': `WHO="local file's"\n`,
 		});
-		const r = await b.commands.run(`cd ${APP} && bun index.ts a b && LEVEL=shell bun run ./index`);
-		expect(r.stdout).toBe(`hello local file base bun/${BUN_VERSION} a,b\nhello local file shell bun/${BUN_VERSION} \n`);
+		const r = await b.commands.run(`cd ${APP} && bun index.ts a 'b c' && LEVEL=shell bun run ./index`);
+		expect(r.stdout).toBe(`hello local file's base bun/${BUN_VERSION} a,b c\nhello local file's shell bun/${BUN_VERSION} \n`);
 		expect(r.stderr).toContain("bun in a Lifo box runs on Lifo's npm and node");
+		// The shell's own environment is as it was.
+		expect((await b.commands.run('echo "[$npm_config_user_agent][$WHO]"')).stdout).toBe('[][]\n');
 	});
 
 	it('runs package.json scripts with pre/post hooks, with or without `run`', async () => {
@@ -82,13 +47,15 @@ describe('bun', () => {
 				name: 'app',
 				scripts: { prebuild: 'echo pre', build: 'echo build', postbuild: 'echo post', greet: 'node greet.js' },
 			}),
-			'greet.js': `console.log('greet', process.argv.slice(2).join(' '), process.env.npm_config_user_agent.startsWith('bun/'));\n`,
+			'greet.js': `console.log('greet', process.argv.slice(2).join(' '), process.env.npm_config_user_agent.startsWith('bun/'), process.env.FROM_ENV);\n`,
+			'.env': 'FROM_ENV=dotenv\n',
 		});
 		const run = await b.commands.run(`cd ${APP} && bun run build`);
 		expect(run.stdout).toBe('pre\nbuild\npost\n');
-		expect(run.stderr).toContain('$ echo build\n');
-		const bare = await b.commands.run(`cd ${APP} && bun greet --loud`);
-		expect(bare.stdout).toBe('greet --loud true\n');
+		expect(run.stderr).toContain('$ echo pre\n$ echo build\n$ echo post\n');
+		const bare = await b.commands.run(`cd ${APP} && bun greet --loud "two words"`);
+		expect(bare.stdout).toBe('greet --loud two words true dotenv\n');
+		expect(bare.stderr).toContain(`$ node greet.js --loud 'two words'\n`);
 		const missing = await b.commands.run(`cd ${APP} && bun nope`);
 		expect(missing.exitCode).toBe(1);
 		expect(missing.stderr).toContain('error: Script not found "nope"');
@@ -102,6 +69,7 @@ describe('bun', () => {
 			'node_modules/typescript/bin/tsc': `console.log('local tsc', process.argv.slice(2).join(' '));\n`,
 		});
 		expect((await b.commands.run(`cd ${APP} && bun run tsc --noEmit`)).stdout).toBe('local tsc --noEmit\n');
+		expect((await b.commands.run(`mkdir -p ${APP}/src && cd ${APP}/src && bun tsc -w`)).stdout).toBe('local tsc -w\n');
 		expect((await b.commands.run(`cd ${APP} && bunx tsc -p .`)).stdout).toBe('local tsc -p .\n');
 		expect((await b.commands.run(`cd ${APP} && bun x --bun tsc -v`)).stdout).toBe('local tsc -v\n');
 	});
@@ -130,10 +98,11 @@ describe('bun', () => {
 		expect(await b.fs.exists(`${APP}/tsconfig.json`)).toBe(true);
 	});
 
-	it('evaluates code, and says what a box does not have', async () => {
-		const b = await box({});
+	it('evaluates code, runs shell lines, and says what a box does not have', async () => {
+		const b = await box({ '.env': 'GREETING=hi from env\n' });
 		expect((await b.commands.run('bun -p "1 + 2"')).stdout).toBe('3\n');
 		expect((await b.commands.run(`bun -e "console.log('evaluated')"`)).stdout).toBe('evaluated\n');
+		expect((await b.commands.run(`cd ${APP} && bun exec 'node -e "console.log(process.env.GREETING)"'`)).stdout).toBe('hi from env\n');
 		const t = await b.commands.run('bun test');
 		expect(t.exitCode).toBe(1);
 		expect(t.stderr).toContain("bun test isn't available in a Lifo box yet");
@@ -148,8 +117,8 @@ describe('bun', () => {
 	});
 });
 
-describe('parseDotEnv', () => {
-	it('handles export, quotes, comments, escapes and expansion', () => {
+describe('helpers', () => {
+	it('parses dotenv files: export, quotes, comments, escapes and expansion', () => {
 		const env = parseDotEnv([
 			'# comment',
 			'export A=1',
@@ -160,5 +129,14 @@ describe('parseDotEnv', () => {
 			'F=',
 		].join('\n'), (k) => (k === 'HOME' ? '/home/user' : undefined));
 		expect(env).toEqual({ A: '1', B: 'two words', C: 'single $A', D: 'line\nnext 1', E: 'two words-/home/user', F: '' });
+	});
+
+	it('maps templates to create- packages and quotes shell words', () => {
+		expect(initializerPackage('vite@latest')).toBe('create-vite@latest');
+		expect(initializerPackage('@tanstack/start')).toBe('@tanstack/create-start');
+		expect(initializerPackage('@scope')).toBe('@scope/create');
+		expect(quote('plain-word.ts')).toBe('plain-word.ts');
+		expect(quote("it's a $HOME")).toBe(`'it'\\''s a $HOME'`);
+		expect(quote('')).toBe("''");
 	});
 });

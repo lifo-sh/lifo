@@ -15,7 +15,7 @@ const INSTALL_CONCURRENCY = 10;
 
 // ─── Types ───
 
-export interface PackageJson {
+interface PackageJson {
 	name?: string;
 	version?: string;
 	description?: string;
@@ -553,16 +553,6 @@ function linkGlobalBins(state: InstallState, info: RegistryVersionInfo, targetDi
 	}
 }
 
-// Packages whose native addon Lifo already replaces with a JS shim (node.ts), so their
-// wasm build would be downloaded and never loaded.
-const SHIMMED_NATIVE_PACKAGES = new Set(['@tailwindcss/oxide']);
-
-/**
- * The optional dependencies to install in a box. Native addons ship one optional package per
- * platform, and a box can load none of them, except the napi-rs WebAssembly build
- * (`<pkg>-wasm32-wasi`, e.g. `@rolldown/binding-wasm32-wasi`), which Lifo runs
- * (node-compat/napi-wasi). Every other optional dependency stays skipped, as before.
- */
 /**
  * A package's dependencies minus its optional ones. npm lets an optionalDependencies entry
  * override a dependencies entry of the same name, and some packages list their platform
@@ -574,6 +564,16 @@ export function requiredDependencies(info: { dependencies?: Record<string, strin
 	return Object.entries(info.dependencies ?? {}).filter(([name]) => !Object.hasOwn(optional, name));
 }
 
+// Packages whose native addon Lifo already replaces with a JS shim (node.ts), so their
+// wasm build would be downloaded and never loaded.
+const SHIMMED_NATIVE_PACKAGES = new Set(['@tailwindcss/oxide']);
+
+/**
+ * The optional dependencies to install in a box. Native addons ship one optional package per
+ * platform, and a box can load none of them, except the napi-rs WebAssembly build
+ * (`<pkg>-wasm32-wasi`, e.g. `@rolldown/binding-wasm32-wasi`), which Lifo runs
+ * (node-compat/napi-wasi). Every other optional dependency stays skipped, as before.
+ */
 export function boxOptionalDependencies(info: { name?: string; optionalDependencies?: Record<string, string> }): [string, string][] {
 	if (!info.optionalDependencies || (info.name && SHIMMED_NATIVE_PACKAGES.has(info.name))) return [];
 	return Object.entries(info.optionalDependencies).filter(([dn]) => dn.endsWith('-wasm32-wasi'));
@@ -1024,9 +1024,32 @@ function readPkgVersion(vfs: VFS, pkgDir: string): string {
 	}
 }
 
+/**
+ * `npm run [flags] <script> [-- args]`. npm reads its own flags and gives the script the rest
+ * (npm 7+): -s/--silent leaves out the `> pkg@version script` lines, --if-present makes a
+ * missing script a success, and --ignore-scripts runs the script without its pre and post
+ * scripts. Other flags in front of the script name are npm config, which a box doesn't use.
+ */
+export function parseRunArgs(args: string[]): { scriptName?: string; extra: string[]; silent: boolean; ifPresent: boolean; ignoreScripts: boolean } {
+	const out = { scriptName: undefined as string | undefined, extra: [] as string[], silent: false, ifPresent: false, ignoreScripts: false };
+	for (let i = 0; i < args.length; i++) {
+		const a = args[i];
+		if (a === '--') {
+			out.extra.push(...args.slice(i + 1));
+			break;
+		}
+		if (a === '-s' || a === '--silent' || a === '--loglevel=silent') out.silent = true;
+		else if (a === '--loglevel' && args[i + 1] === 'silent') { out.silent = true; i++; }
+		else if (a === '--if-present') out.ifPresent = true;
+		else if (a === '--ignore-scripts') out.ignoreScripts = true;
+		else if (out.scriptName !== undefined) out.extra.push(a);
+		else if (!a.startsWith('-')) out.scriptName = a;
+	}
+	return out;
+}
+
 async function npmRun(ctx: CommandContext, shellExecute?: ShellExecuteFn, registry?: CommandRegistry, kernel?: Kernel): Promise<number> {
-	const args = ctx.args.slice(1);
-	const scriptName = args[0];
+	const { scriptName, extra, silent, ifPresent, ignoreScripts } = parseRunArgs(ctx.args.slice(1));
 
 	const pkg = readProjectPackageJson(ctx.vfs, ctx.cwd);
 	if (!pkg) {
@@ -1048,6 +1071,7 @@ async function npmRun(ctx: CommandContext, shellExecute?: ShellExecuteFn, regist
 	}
 
 	if (!pkg.scripts || !pkg.scripts[scriptName]) {
+		if (ifPresent) return 0;
 		ctx.stderr.write(`npm ERR! Missing script: "${scriptName}"\n`);
 		if (pkg.scripts) {
 			ctx.stderr.write('\nAvailable scripts:\n');
@@ -1058,51 +1082,25 @@ async function npmRun(ctx: CommandContext, shellExecute?: ShellExecuteFn, regist
 		return 1;
 	}
 
-	// Arguments after the script name go to the script itself (npm 7+), minus a leading `--`.
-	let extra = args.slice(1);
-	if (extra[0] === '--') extra = extra.slice(1);
-	return runScriptWithHooks(ctx, pkg, scriptName, extra, shellExecute, registry, kernel);
-}
-
-/** The line a package manager prints before it runs a script. */
-export type ScriptBanner = (pkg: PackageJson, name: string, script: string, ctx: CommandContext) => void;
-
-const npmBanner: ScriptBanner = (pkg, name, script, ctx) => {
-	ctx.stdout.write(`\n> ${pkg.name || ''}@${pkg.version || '1.0.0'} ${name}\n`);
-	ctx.stdout.write(`> ${script}\n\n`);
-};
-
-/**
- * Run a package.json script with the project's local commands available, `pre<name>` first and
- * `post<name>` after (each only if the one before succeeded), as npm and Bun do. `extra` goes
- * to the script itself.
- */
-export async function runScriptWithHooks(
-	ctx: CommandContext,
-	pkg: PackageJson,
-	scriptName: string,
-	extra: string[],
-	shellExecute?: ShellExecuteFn,
-	registry?: CommandRegistry,
-	kernel?: Kernel,
-	banner: ScriptBanner = npmBanner,
-): Promise<number> {
 	// Register local bin scripts from node_modules so they're available in scripts
 	if (registry) {
 		registerLocalBins(ctx.vfs, ctx.cwd, registry, kernel);
 	}
+
 	const quoted = extra.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`));
-	const scripts = pkg.scripts ?? {};
+
+	// Like npm, `pre<name>` runs first and `post<name>` after, each only if the one before succeeded.
+	const scripts = pkg.scripts;
 	const pre = scripts[`pre${scriptName}`];
-	if (pre !== undefined && !scriptName.startsWith('pre')) {
-		const code = await runPackageScript(ctx, pkg, `pre${scriptName}`, pre, [], shellExecute, registry, banner);
+	if (pre !== undefined && !ignoreScripts && !scriptName.startsWith('pre')) {
+		const code = await runPackageScript(ctx, pkg, `pre${scriptName}`, pre, [], shellExecute, registry, silent);
 		if (code !== 0) return code;
 	}
-	const code = await runPackageScript(ctx, pkg, scriptName, scripts[scriptName], quoted, shellExecute, registry, banner);
+	const code = await runPackageScript(ctx, pkg, scriptName, scripts[scriptName], quoted, shellExecute, registry, silent);
 	if (code !== 0) return code;
 	const post = scripts[`post${scriptName}`];
-	if (post !== undefined && !scriptName.startsWith('post')) {
-		return runPackageScript(ctx, pkg, `post${scriptName}`, post, [], shellExecute, registry, banner);
+	if (post !== undefined && !ignoreScripts && !scriptName.startsWith('post')) {
+		return runPackageScript(ctx, pkg, `post${scriptName}`, post, [], shellExecute, registry, silent);
 	}
 	return 0;
 }
@@ -1115,10 +1113,13 @@ async function runPackageScript(
 	extraArgs: string[],
 	shellExecute?: ShellExecuteFn,
 	registry?: CommandRegistry,
-	banner: ScriptBanner = npmBanner,
+	silent = false,
 ): Promise<number> {
 	const script = extraArgs.length > 0 ? `${body} ${extraArgs.join(' ')}` : body;
-	banner(pkg, name, script, ctx);
+	if (!silent) {
+		ctx.stdout.write(`\n> ${pkg.name || ''}@${pkg.version || '1.0.0'} ${name}\n`);
+		ctx.stdout.write(`> ${script}\n\n`);
+	}
 
 	// For simple scripts (single command, no shell operators), invoke directly
 	// to avoid extra stack frames from shell.execute → interpreter chain
@@ -1496,7 +1497,7 @@ function findBinScript(
 }
 
 /** The script of a command named `binName` from any package in `cwd`'s node_modules (npm's .bin). */
-export function findLocalBinByName(vfs: VFS, cwd: string, binName: string): string | null {
+function findLocalBinByName(vfs: VFS, cwd: string, binName: string): string | null {
 	const nmDir = join(cwd, 'node_modules');
 	if (!vfs.exists(nmDir)) return null;
 	const dirs: string[] = [];

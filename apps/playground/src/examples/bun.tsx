@@ -30,7 +30,8 @@ export default function BunExample() {
       title="Bun"
       subtitle={
         <>
-          Bun&apos;s CLI on Lifo&apos;s npm and node: <code>bun greet.ts</code> runs TypeScript
+          Bun&apos;s CLI on Lifo&apos;s npm and node, from the <code>lifo-pkg-bun</code> package:{' '}
+          <code>bun greet.ts</code> runs TypeScript
           directly, <code>bun run greet</code> runs a script, and{' '}
           <code>bun create vite my-app</code>, <code>bun install</code>, <code>bun dev</code> work
           as on your machine. Bun&apos;s own APIs (<code>Bun.serve</code>, <code>bun:sqlite</code>)

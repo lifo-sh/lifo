@@ -411,6 +411,7 @@ const CODE_VITE_REACT_TS = `\
 const CODE_BUN = `\
 <span class="code-comment"># Bun's CLI, mapped onto Lifo's npm and node (real</span>
 <span class="code-comment"># Bun is a native binary with no WebAssembly build).</span>
+<span class="code-comment"># It's the lifo-pkg-bun package, not part of core.</span>
 
 <span class="code-fn">bun</span> greet.ts           <span class="code-comment"># TypeScript runs directly, .env loaded</span>
 <span class="code-fn">bun</span> run greet          <span class="code-comment"># a package.json script</span>

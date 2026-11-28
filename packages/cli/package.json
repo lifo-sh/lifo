@@ -48,6 +48,7 @@
     "lifo-pkg-nano": "workspace:*",
     "lifo-pkg-less": "workspace:*",
     "lifo-pkg-python": "workspace:*",
+    "lifo-pkg-bun": "workspace:*",
     "lifo-pkg-agent": "workspace:*"
   },
   "devDependencies": {
