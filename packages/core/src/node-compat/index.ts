@@ -218,7 +218,8 @@ export function createModuleMap(ctx: NodeContext): Record<string, () => unknown>
       S.finished = (stream: AnyStream, optsOrCb: unknown, cb?: (err?: Error | null) => void) => {
         const callback = (typeof optsOrCb === 'function' ? optsOrCb : cb) as ((err?: Error | null) => void) | undefined;
         let done = false;
-        const finish = (err?: Error | null) => { if (done) return; done = true; callback?.(err ?? null); };
+        // Node calls back with the error, or with nothing on success.
+        const finish = (err?: Error | null) => { if (done) return; done = true; if (err) callback?.(err); else callback?.(); };
         stream.on('end', () => finish());
         stream.on('finish', () => finish());
         stream.on('close', () => finish());
