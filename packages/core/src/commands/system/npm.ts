@@ -173,6 +173,63 @@ function encodePackageName(name: string): string {
 		: encodeURIComponent(name);
 }
 
+/** Waits between attempts after a request fails (npm retries twice too, with its own backoff). */
+const RETRY_DELAYS_MS = [250, 1500];
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		if (signal.aborted) return reject(signal.reason);
+		const t = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+		const onAbort = () => { clearTimeout(t); reject(signal.reason); };
+		signal.addEventListener('abort', onAbort, { once: true });
+	});
+}
+
+/** Whether a registry answer is worth asking again, as npm does: timeouts, rate limits, server errors. */
+function retryableStatus(status: number): boolean {
+	return status === 408 || status === 429 || status >= 500;
+}
+
+/**
+ * A registry request, and what `read` makes of the response, retried like npm's
+ * (make-fetch-happen): a network error, a body cut off while reading, or a 408/429/5xx answer
+ * is tried again, twice, honouring Retry-After. A dropped request used to drop the package
+ * from the install (`warn: could not install …`), and the app failed later with "Cannot find
+ * module".
+ */
+async function registryFetch<T>(
+	url: string,
+	init: RequestInit & { signal: AbortSignal },
+	read: (response: Response) => Promise<T>,
+): Promise<T> {
+	for (let attempt = 0; ; attempt++) {
+		const last = attempt >= RETRY_DELAYS_MS.length;
+		let wait = RETRY_DELAYS_MS[attempt];
+		try {
+			const response = await fetch(url, init);
+			if (last || !retryableStatus(response.status)) return await read(response);
+			const header = response.headers.get('retry-after');
+			const after = header === null || header.trim() === '' ? NaN : Number(header);
+			if (Number.isFinite(after) && after >= 0) wait = Math.min(after * 1000, 30_000);
+		} catch (e) {
+			if (last || init.signal.aborted || e instanceof RegistryAnswer) throw e;
+		}
+		await sleep(wait, init.signal);
+	}
+}
+
+/** An error the registry answered with (not found, a bad range): asking again won't change it. */
+class RegistryAnswer extends Error {}
+
+/** Report a package this install couldn't install, once, and remember it. */
+function warnFailed(state: InstallState, name: string, e: unknown): number {
+	if (!state.failed.has(name)) {
+		state.failed.add(name);
+		state.stderr.write(`  warn: could not install ${name}: ${e instanceof Error ? e.message : String(e)}\n`);
+	}
+	return 0;
+}
+
 async function fetchPackageInfo(
 	registry: string,
 	name: string,
@@ -188,15 +245,15 @@ async function fetchPackageInfo(
 	const tag = version || 'latest';
 	const url = `${registry}/${encodePackageName(name)}/${tag}`;
 
-	const response = await fetch(url, { signal });
-	if (!response.ok) {
-		if (response.status === 404) {
-			throw new Error(`Package '${name}${version ? '@' + version : ''}' not found in registry`);
+	return registryFetch(url, { signal }, async (response) => {
+		if (!response.ok) {
+			if (response.status === 404) {
+				throw new RegistryAnswer(`Package '${name}${version ? '@' + version : ''}' not found in registry`);
+			}
+			throw new RegistryAnswer(`Registry returned ${response.status} ${response.statusText}`);
 		}
-		throw new Error(`Registry returned ${response.status} ${response.statusText}`);
-	}
-
-	return await response.json();
+		return await response.json();
+	});
 }
 
 async function fetchWithRange(
@@ -206,15 +263,11 @@ async function fetchWithRange(
 	signal: AbortSignal,
 ): Promise<RegistryVersionInfo> {
 	const url = `${registry}/${encodePackageName(name)}`;
-	const response = await fetch(url, {
-		signal,
-		headers: { Accept: 'application/json' },
+	const data = await registryFetch(url, { signal, headers: { Accept: 'application/json' } }, async (response) => {
+		if (response.status === 404) throw new RegistryAnswer(`Package '${name}' not found in registry`);
+		if (!response.ok) throw new RegistryAnswer(`Registry returned ${response.status} ${response.statusText} for '${name}'`);
+		return await response.json();
 	});
-	if (!response.ok) {
-		throw new Error(`Package '${name}' not found in registry`);
-	}
-
-	const data = await response.json();
 	const versions = Object.keys(data.versions || {});
 
 	const matching = versions
@@ -236,12 +289,10 @@ async function downloadAndExtract(
 	vfs: VFS,
 	signal: AbortSignal,
 ): Promise<void> {
-	const response = await fetch(tarballUrl, { signal });
-	if (!response.ok) {
-		throw new Error(`Failed to download tarball: ${response.status}`);
-	}
-
-	const arrayBuffer = await response.arrayBuffer();
+	const arrayBuffer = await registryFetch(tarballUrl, { signal }, async (response) => {
+		if (!response.ok) throw new RegistryAnswer(`Failed to download tarball: ${response.status}`);
+		return await response.arrayBuffer();
+	});
 	const compressed = new Uint8Array(arrayBuffer);
 
 	// Decompress gzip → parse tar
@@ -367,6 +418,10 @@ interface InstallState {
 	pendingTop: Map<string, Promise<string | null>>;
 	/** In-flight installs keyed by absolute target dir → resolves to count. */
 	inFlight: Map<string, Promise<number>>;
+	/** Packages already in place whose dependencies this install has checked, by dir. */
+	checked: Set<string>;
+	/** Packages this install couldn't install (already reported), by name. */
+	failed: Set<string>;
 }
 
 function createInstallState(
@@ -386,6 +441,8 @@ function createInstallState(
 		topVersions: new Map(),
 		pendingTop: new Map(),
 		inFlight: new Map(),
+		checked: new Set(),
+		failed: new Set(),
 	};
 }
 
@@ -410,7 +467,7 @@ function findResolution(
 	name: string,
 	range: string,
 	fromModulesDir: string,
-): { resolved: boolean; conflict: boolean } {
+): { resolved: boolean; conflict: boolean; at?: string } {
 	let dir: string | null = fromModulesDir;
 	while (dir) {
 		const pj = join(dir, name, 'package.json');
@@ -419,7 +476,7 @@ function findResolution(
 				const v = JSON.parse(state.vfs.readFileString(pj)).version as string;
 				// Nearest wins in Node resolution: if it satisfies, reuse; if not, we
 				// must shadow it at the requester's own node_modules.
-				return { resolved: satisfiesRange(v, range), conflict: !satisfiesRange(v, range) };
+				return { resolved: satisfiesRange(v, range), conflict: !satisfiesRange(v, range), at: join(dir, name) };
 			} catch {
 				return { resolved: false, conflict: true };
 			}
@@ -479,7 +536,7 @@ async function installInto(state: InstallState, name: string, range: string, tar
 	if (state.vfs.exists(pjPath)) {
 		try {
 			const v = JSON.parse(state.vfs.readFileString(pjPath)).version as string;
-			if (satisfiesRange(v, range)) return 0;
+			if (satisfiesRange(v, range)) return completeInstalled(state, targetDir);
 		} catch { /* fall through and reinstall */ }
 	}
 	const existing = state.inFlight.get(targetDir);
@@ -494,10 +551,7 @@ async function installInto(state: InstallState, name: string, range: string, tar
 			const childModules = join(targetDir, 'node_modules');
 			const results = await Promise.all(
 				Object.entries(info.dependencies).map(([dn, dr]) =>
-					installDep(state, dn, dr, childModules).catch((e) => {
-						state.stderr.write(`  warn: could not install ${dn}: ${e instanceof Error ? e.message : String(e)}\n`);
-						return 0;
-					}),
+					installDep(state, dn, dr, childModules).catch((e) => warnFailed(state, dn, e)),
 				),
 			);
 			for (const n of results) count += n;
@@ -506,6 +560,44 @@ async function installInto(state: InstallState, name: string, range: string, tar
 	})();
 	state.inFlight.set(targetDir, p);
 	return p;
+}
+
+/**
+ * A package already in place: install whichever of its dependencies is missing, and check
+ * theirs, as npm checks the whole tree on every install. A download that failed in an earlier
+ * install, or a folder someone deleted, is put back by the next `npm install`, instead of
+ * "added 0 packages" with the app still failing on a missing module. Each package is checked
+ * once per install; one this install is extracting checks its own dependencies.
+ */
+async function completeInstalled(state: InstallState, dir: string): Promise<number> {
+	if (state.checked.has(dir) || state.inFlight.has(dir)) return 0;
+	state.checked.add(dir);
+	let deps: Record<string, string>;
+	try {
+		deps = (JSON.parse(state.vfs.readFileString(join(dir, 'package.json'))) as { dependencies?: Record<string, string> }).dependencies ?? {};
+	} catch {
+		return 0;
+	}
+	const childModules = join(dir, 'node_modules');
+	const results = await Promise.all(
+		Object.entries(deps)
+			.filter(([dn]) => !state.failed.has(dn))
+			.map(([dn, dr]) => installDep(state, dn, dr, childModules).catch((e) => warnFailed(state, dn, e))),
+	);
+	return results.reduce((a, b) => a + b, 0);
+}
+
+/**
+ * After an install, walk the tree it left from `deps` down and install whatever is missing,
+ * so a package dropped along the way (a request that failed even after retries, two
+ * requesters racing) is installed now rather than found missing when the app starts.
+ */
+async function completeTree(state: InstallState, deps: [string, string][], base: string): Promise<number> {
+	state.checked.clear();
+	const results = await Promise.all(
+		deps.filter(([name]) => !state.failed.has(name)).map(([name, range]) => installDep(state, name, range, base).catch((e) => warnFailed(state, name, e))),
+	);
+	return results.reduce((a, b) => a + b, 0);
 }
 
 /** Ensure `name@range` is installed at the top-level, deduping concurrent claims. Returns installed version. */
@@ -526,7 +618,7 @@ async function ensureTop(state: InstallState, name: string, range: string): Prom
 			state.topVersions.set(name, meta.version);
 			return meta.version;
 		} catch (e) {
-			state.stderr.write(`  warn: could not install ${name}: ${e instanceof Error ? e.message : String(e)}\n`);
+			warnFailed(state, name, e);
 			return null;
 		}
 	})();
@@ -547,7 +639,7 @@ async function installDep(
 	requesterModulesDir: string,
 ): Promise<number> {
 	const res = findResolution(state, name, range, requesterModulesDir);
-	if (res.resolved) return 0;
+	if (res.resolved) return res.at ? completeInstalled(state, res.at) : 0;
 
 	if (res.conflict) {
 		// The nearest existing copy is incompatible; shadow it at the requester.
@@ -673,12 +765,14 @@ async function npmInstall(ctx: CommandContext, registry: CommandRegistry, kernel
 		const results = await Promise.all(
 			Object.entries(allDeps).map(([name, range]) =>
 				installDep(state, name, range, targetBase).catch((e) => {
+					state.failed.add(name);
 					ctx.stderr.write(`npm ERR! ${name}: ${e instanceof Error ? e.message : String(e)}\n`);
 					return 0;
 				}),
 			),
 		);
 		for (const n of results) installed += n;
+		installed += await completeTree(state, Object.entries(allDeps), targetBase);
 	} else {
 		// Install specified packages
 		ctx.stdout.write('Installing packages...\n');
@@ -723,6 +817,10 @@ async function npmInstall(ctx: CommandContext, registry: CommandRegistry, kernel
 				return 1;
 			}
 		}
+		installed += await completeTree(state, packages.map((spec) => {
+			const { name, version } = parsePackageSpec(spec);
+			return [name, version || 'latest'] as [string, string];
+		}), targetBase);
 	}
 
 	const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
