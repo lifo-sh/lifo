@@ -91,6 +91,9 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
+      lifo-adapter-next:
+        specifier: workspace:*
+        version: link:../../packages/lifo-adapter-next
       lifo-pkg-agent:
         specifier: workspace:*
         version: link:../../packages/lifo-pkg-agent
@@ -191,6 +194,9 @@ importers:
       '@lifo-sh/core':
         specifier: workspace:*
         version: link:../core
+      lifo-adapter-next:
+        specifier: workspace:*
+        version: link:../lifo-adapter-next
       lifo-pkg-agent:
         specifier: workspace:*
         version: link:../lifo-pkg-agent
@@ -246,6 +252,9 @@ importers:
       browser-metro:
         specifier: 1.5.23
         version: 1.5.23
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
       sucrase:
         specifier: ^3.35.1
         version: 3.35.1
@@ -284,6 +293,24 @@ importers:
       typescript:
         specifier: ^5.7.0
         version: 5.9.3
+
+  packages/lifo-adapter-next:
+    devDependencies:
+      '@lifo-sh/core':
+        specifier: workspace:*
+        version: link:../core
+      typescript:
+        specifier: ^5.7.0
+        version: 5.9.3
+      vite:
+        specifier: ^6.0.0
+        version: 6.4.1(@types/node@22.19.11)(jiti@2.6.1)(lightningcss@1.31.1)(tsx@4.21.0)
+      vite-plugin-dts:
+        specifier: ^4.5.0
+        version: 4.5.4(@types/node@22.19.11)(rollup@4.59.0)(supports-color@8.1.1)(typescript@5.9.3)(vite@6.4.1(@types/node@22.19.11)(jiti@2.6.1)(lightningcss@1.31.1)(tsx@4.21.0))
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.4(@types/node@22.19.11)(jiti@2.6.1)(lightningcss@1.31.1)(msw@2.14.6(@types/node@22.19.11)(typescript@5.9.3))(supports-color@8.1.1)(tsx@4.21.0)
 
   packages/lifo-pkg-agent:
     dependencies:
@@ -3247,6 +3274,9 @@ packages:
   fetch-blob@3.2.0:
     resolution: {integrity: sha512-7yAQpD2UMJzLi1Dqv7qFYnPbaPx7ZfFK6PiIxQ4PfkGPyNyl2Ugx+a/umUonmKqjhM4DnfbMvdX6otXq83soQQ==}
     engines: {node: ^12.20 || >= 14.13}
+
+  fflate@0.8.3:
+    resolution: {integrity: sha512-tbZNuJrLwGUp3zshBtdy4W+ORxZuIh8a5ilyIEQDC5rY1f3U20JMry0Ll3WBzU58EZKsEuJFXhb5gwv8CsPvgA==}
 
   figures@6.1.0:
     resolution: {integrity: sha512-d+l3qxjSesT4V7v2fh+QnmFnUWv9lSpjarhShNTgBOfA0ttejbQUAlHLitbjkoRiDulW0OPoQPYIGhIC8ohejg==}
@@ -7578,6 +7608,8 @@ snapshots:
     dependencies:
       node-domexception: 1.0.0
       web-streams-polyfill: 3.3.3
+
+  fflate@0.8.3: {}
 
   figures@6.1.0:
     dependencies:

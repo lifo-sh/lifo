@@ -66,12 +66,12 @@ function makeNodeGlobal(overrides: Record<string, unknown>): Record<string, unkn
 import { makeProxyingFetch } from '../../node-compat/proxy-fetch.js';
 import { makeLoopbackFetch } from '../../kernel/network/loopback-fetch.js';
 import { createOxideScanner } from '../../node-compat/tailwind-oxide.js';
-import { adaptPackageSource } from './package-adapters.js';
+import { adaptPackageSource, packageAdapterEnv } from './package-adapters.js';
 import { needsTypeScript, loadTypeScript, stripTypes, jsxOptionsFromTsconfig, type JsxOptions } from '../../node-compat/typescript.js';
 import { createSwcCore } from '../../node-compat/swc.js';
 import { createEsbuild } from '../../node-compat/esbuild.js';
 import * as nodeTimers from '../../node-compat/timers.js';
-import { createActivityTracker, pendingWasm, trackWebAssembly } from '../../node-compat/activity.js';
+import { createActivityTracker, pendingWasm, trackWebAssembly, trackResponseBody } from '../../node-compat/activity.js';
 import { createNapiWasiRuntime, isNapiWasiLoader, isWasmThreadsUnavailable } from '../../node-compat/napi-wasi/index.js';
 
 /**
@@ -958,18 +958,6 @@ function moduleNotFound(name: string): Error {
 	return Object.assign(new Error(`Cannot find module '${name}'`), { code: 'MODULE_NOT_FOUND', requireStack: [] as string[] });
 }
 
-/**
- * Environment defaults for tools whose default path needs native code a box can't run. Next.js
- * 16 bundles with Turbopack unless told otherwise, and Turbopack has no WebAssembly build; its
- * CLI picks webpack when IS_WEBPACK_TEST is set, so a plain `next dev` (as create-next-app
- * scaffolds it) works. Asking for Turbopack (a flag or TURBOPACK) still gets Turbopack.
- */
-function nativeFreeDefaults(filename: string, args: string[], env: Record<string, string>): Record<string, string> {
-	const isNextCli = /\/next\/dist\/bin\/next$/.test(filename);
-	const wantsTurbopack = !!env.TURBOPACK || !!env.NEXT_RSPACK || args.some((a) => a === '--turbopack' || a === '--turbo');
-	return isNextCli && !wantsTurbopack ? { IS_WEBPACK_TEST: '1' } : {};
-}
-
 /** A command a program ran with spawnSync and inherited output, to run once it ends. */
 type AfterExitChild = { line: string; cwd: string };
 
@@ -1306,7 +1294,7 @@ function createNodeRun(
 			// NAPI_RS_FORCE_WASI: a native addon (.node) can never load in a box, so napi-rs
 			// loaders go straight to their wasm32-wasi build (node-compat/napi-wasi) instead of
 			// probing every platform package first (and shelling out to `ldd` to detect musl).
-			env: { NAPI_RS_FORCE_WASI: 'true', ...nativeFreeDefaults(filename, scriptArgs, ctx.env), ...ctx.env },
+			env: { NAPI_RS_FORCE_WASI: 'true', ...packageAdapterEnv(filename, scriptArgs, ctx.env), ...ctx.env },
 			stdout: runStdout,
 			stderr: runStderr,
 			argv: [filename, ...scriptArgs],
@@ -1359,7 +1347,9 @@ function createNodeRun(
 					pendingAsync++;
 					let p: Promise<Response>;
 					try { p = proxying(input, init); } catch (e) { pendingAsync--; throw e; }
-					return Promise.resolve(p).finally(() => { pendingAsync--; });
+					// Reading the body counts too, while a read waits on the network.
+					const holdBody = () => { pendingAsync++; let held = true; return () => { if (held) { held = false; pendingAsync--; } }; };
+					return Promise.resolve(p).then((res) => trackResponseBody(res, holdBody)).finally(() => { pendingAsync--; });
 				})
 			: proxying) as typeof fetch;
 
@@ -2255,7 +2245,7 @@ function createNodeRun(
 				);
 			};
 
-			// A few packages' code is adjusted for a box as it loads (package-adapters.ts).
+			// Registered package adapters may adjust a module's code as it loads (package-adapters.ts).
 			let cleanSource = fromTypeScript(stripShebang(adaptPackageSource(modFilename, modSource)), modFilename);
 			const isEsModule = shouldTreatAsEsm(cleanSource, modFilename, ctx.vfs);
 			if (isEsModule) {

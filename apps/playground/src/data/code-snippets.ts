@@ -454,10 +454,11 @@ const CODE_CREATE_NEXT_APP = `\
 <span class="code-fn">cd</span> my-app
 <span class="code-fn">npm</span> run dev
 
-<span class="code-comment"># Turbopack is native only, so the box runs Next with</span>
-<span class="code-comment"># webpack and SWC's WebAssembly build. The project's</span>
-<span class="code-comment"># Turbopack loaders (turbopack.rules: Tailwind) carry over</span>
-<span class="code-comment"># to webpack, so the page is styled as it is locally.</span>
+<span class="code-comment"># Turbopack is native only, so this playground runs Next</span>
+<span class="code-comment"># with webpack and SWC's WebAssembly build, through the</span>
+<span class="code-comment"># lifo-adapter-next package. It also carries the project's</span>
+<span class="code-comment"># Turbopack loaders (turbopack.rules: Tailwind) over to</span>
+<span class="code-comment"># webpack, so the page is styled as it is locally.</span>
 
 <span class="code-comment"># Fast Refresh, from a second tab ("+"):</span>
 <span class="code-fn">sed</span> -i <span class="code-string">'s/To get started/Hello Next/'</span> app/page.tsx`;
@@ -467,8 +468,9 @@ const CODE_NEXT_APP = `\
 <span class="code-comment"># server components render in the box, the client</span>
 <span class="code-comment"># component hydrates in the preview.</span>
 
-<span class="code-fn">npm</span> install      <span class="code-comment"># also fetches SWC's WebAssembly build</span>
-<span class="code-fn">npm</span> run dev      <span class="code-comment"># next dev on :3000 (webpack)</span>
+<span class="code-fn">npm</span> install
+<span class="code-fn">npm</span> run dev      <span class="code-comment"># next dev on :3000 (webpack); Next fetches</span>
+                 <span class="code-comment"># SWC's WebAssembly build the first time</span>
 
 <span class="code-comment"># app/page.js        server component</span>
 <span class="code-comment"># app/counter.js     'use client': click it, then edit</span>

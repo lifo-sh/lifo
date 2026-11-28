@@ -2,9 +2,11 @@
 // vi/vim, less), cal, bc, man, fastfetch, Python and bun, plus ffmpeg or orchd when an example
 // asks for them. Page shells (bootShell), boxes made with Sandbox.create and boxes in a
 // Web Worker (box.worker.ts) all register them from here, so a command that works in one
-// terminal works in every terminal of every example. Nothing here may touch the DOM: the worker
-// imports it too.
-import type { Command } from '@lifo-sh/core';
+// terminal works in every terminal of every example. The package adapters the examples need
+// (Next.js: lifo-adapter-next) are registered here too. Nothing here may touch the DOM: the
+// worker imports it too.
+import { registerPackageAdapter, type Command } from '@lifo-sh/core';
+import nextAdapter from 'lifo-adapter-next';
 import gitCommand from 'lifo-pkg-git';
 import fastfetchCommand from 'lifo-pkg-fastfetch';
 import nanoCommand from 'lifo-pkg-nano';
@@ -18,6 +20,8 @@ import manCommand from 'lifo-pkg-man';
 const lazy = (load: () => Promise<Command>): Command => async (ctx) => (await load())(ctx);
 
 export function registerBoxCommands(register: (name: string, command: Command) => void, pkgs: readonly string[] = []): void {
+  // Next.js with webpack, its turbopack.rules carried over (registering again replaces it).
+  registerPackageAdapter(nextAdapter);
   register('git', gitCommand);
   register('fastfetch', fastfetchCommand);
   register('neofetch', fastfetchCommand);
