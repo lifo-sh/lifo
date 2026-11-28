@@ -646,6 +646,46 @@ function buildWrapperParams(source: string): string {
 	}).join(', ');
 }
 
+/** The text of a masked string literal placeholder ("__LIFO_S3__"), or null for anything else. */
+function maskedLiteralText(token: string, literals: string[]): string | null {
+	const m = /^(['"])__LIFO_S(\d+)__\1$/.exec(token.trim());
+	return m ? literals[Number(m[2])].slice(1, -1) : null;
+}
+
+/**
+ * Import attributes after a static import's or re-export's specifier
+ * (`with { type: "json" }`, or the older `assert { ... }`) have no place in a
+ * require() call, and left in place they are a SyntaxError (nitro's
+ * runtime/meta.mjs: `import packageJson from "../../package.json" with { type: "json" }`).
+ * A JSON module's default export is the parsed file, so a default or namespace
+ * import of one becomes a plain require: the default-import interop would
+ * otherwise return the file's own top-level "default" key, if it has one.
+ * Every other import just loses its attributes. Runs on masked source.
+ */
+function rewriteImportAttributes(masked: string, literals: string[]): string {
+	if (!/\b(?:with|assert)\s*\{/.test(masked)) return masked;
+	const isJson = (attrs: string) => attrs.split(',').some((pair) => {
+		const colon = pair.indexOf(':');
+		if (colon === -1) return false;
+		const key = pair.slice(0, colon).trim();
+		return (key === 'type' || maskedLiteralText(key, literals) === 'type')
+			&& maskedLiteralText(pair.slice(colon + 1), literals) === 'json';
+	});
+	// A masked specifier; `quote` is the number of its quote's capture group.
+	const spec = (quote: number) => `((['"])__LIFO_S\\d+__\\${quote})`;
+	const ATTRS = `\\s*(?:with|assert)\\s*\\{([^{}]*)\\}`;
+	let out = masked.replace(
+		new RegExp(`(?:^|\\n)([ \\t]*)import\\s+(?:([\\w$]+)|\\*\\s*as\\s+([\\w$]+))\\s+from\\s*${spec(5)}${ATTRS}[ \\t]*;?`, 'g'),
+		(match, indent: string, defaultName: string | undefined, nsName: string | undefined, mod: string, _q: string, attrs: string) => {
+			if (!isJson(attrs)) return match;
+			if (defaultName) return `\n${indent}${cjsDecl(defaultName)} ${defaultName} = require(${mod});`;
+			return `\n${indent}${cjsDecl(nsName!)} ${nsName} = { default: require(${mod}) };`;
+		},
+	);
+	out = out.replace(new RegExp(`(\\b(?:from|import)\\s*${spec(3)})${ATTRS}`, 'g'), '$1');
+	return out;
+}
+
 /** Transform ESM import/export syntax to CJS require/exports equivalents */
 // Exported for tests and debugging.
 export function transformEsmToCjs(source: string): string {
@@ -686,6 +726,7 @@ export function transformEsmToCjs(source: string): string {
 		/\}([ \t]*(?:import\s*[\w${*('".]|export[\s{*]))/g,
 		'}\n$1'
 	);
+	result = rewriteImportAttributes(result, literals);
 	const trailingExports: string[] = [];
 	let hasDefaultExport = false;
 	let hasNamedExport = false;
