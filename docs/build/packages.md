@@ -78,6 +78,10 @@ export default async function hello(ctx) {
 ```
 
 `ctx` gives the command its `args`, `env`, `cwd`, `stdin`, `stdout`, `stderr`, `signal` and
-the box's filesystem (`vfs`). While developing, `lifo link <path>` makes a local package's
+the box's filesystem (`vfs`).
+
+Once installed, a package's files load from the box, so a build can split into chunks.
+`@lifo-sh/core` is the core already running the box. Other packages it imports load from
+`LIFO_CDN` (esm.sh), so bundle the ones whose exact version matters. While developing, `lifo link <path>` makes a local package's
 commands available without publishing; `lifo unlink <name>` removes the link. Publish to npm
 with the `lifo-pkg` keyword and `lifo search` finds it.
