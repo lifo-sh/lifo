@@ -1504,11 +1504,13 @@ function createNodeRun(
 				: undefined),
 		});
 
-		// napi-rs wasm32-wasi addons (Rolldown, Oxc, ...): their generated loaders get a WASI
-		// on the box's fs and real threads (node-compat/napi-wasi). Threads end with the run.
+		// napi-rs wasm32-wasi addons (Rolldown, Oxc, ...): their generated loaders get real
+		// threads running the package's own worker script (node-compat/napi-wasi). Threads end
+		// with the run.
 		const napiWasi = createNapiWasiRuntime({
 			getFs: () => nodeRequire('fs') as Record<string, unknown>,
 			env: nodeCtx.env,
+			cwd: () => runCwd.value,
 			stdout: runStdout,
 			stderr: runStderr,
 			activity,
@@ -1526,8 +1528,6 @@ function createNodeRun(
 				clean = shouldTreatAsEsm(clean, filename, ctx.vfs) ? transformEsmToCjs(clean) : rewriteDynamicImports(clean);
 				return `(function(${buildWrapperParams(clean)}) {\n${clean}\n})`;
 			},
-			// A wasm addon's bundled runtime (napi-wasi embeddedRuntimeSource), run in this box.
-			evaluate: (source, filename) => executeModule(source, filename, filename),
 		});
 
 		// Stub for @rollup/rollup-* native binary packages (platform-specific NAPI addons).
@@ -2099,18 +2099,19 @@ function createNodeRun(
 			const modProcess = runProcess;
 			const modConsole = createConsole(runStdout, runStderr);
 
-			// A napi-rs wasm32-wasi loader gets Lifo's `wasi` and `worker_threads` (see
-			// node-compat/napi-wasi). Built on first require, which throws when this host
-			// can't run wasm threads, before the loader allocates its shared memory.
+			// A napi-rs wasm32-wasi loader gets threads that run its package's worker script
+			// (node-compat/napi-wasi) as `worker_threads`, and the box's `wasi`. Its first require
+			// of either throws when this host can't run wasm threads, before the loader
+			// allocates its shared memory.
 			const isWasiLoader = isNapiWasiLoader(modSource);
-			let wasiLoaderModules: { wasi: unknown; worker_threads: unknown } | null = null;
+			let wasiLoaderModules: { worker_threads: unknown } | null = null;
 
 			function modRequire(name: string): unknown {
 				// Strip node: prefix
 				if (name.startsWith('node:')) name = name.slice(5);
 				if (isWasiLoader && (name === 'wasi' || name === 'worker_threads')) {
-					wasiLoaderModules ??= napiWasi.modulesFor(modFilename, modRequire);
-					return wasiLoaderModules[name];
+					wasiLoaderModules ??= napiWasi.modulesFor(modFilename);
+					if (name === 'worker_threads') return wasiLoaderModules.worker_threads;
 				}
 				// file:// URLs (e.g. vite importing its bundled config) → plain paths
 				if (name.startsWith('file://')) name = decodeURIComponent(name.slice('file://'.length));

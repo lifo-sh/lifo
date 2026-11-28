@@ -50,6 +50,7 @@
     "prepublishOnly": "node ../../scripts/ensure-pnpm-publish.mjs && pnpm run build"
   },
   "dependencies": {
+    "@tybys/wasm-util": "^0.10.5",
     "acorn": "^8.17.0",
     "browser-metro": "1.5.23",
     "fflate": "^0.8.3",

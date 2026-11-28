@@ -2,16 +2,19 @@
  * The script each WASI thread of a napi-rs wasm binding runs (see ./index.ts).
  *
  * A threaded napi-rs binding (`wasm32-wasip1-threads`) asks its loader for a new Worker for
- * every wasm thread. The package ships a `wasi-worker.mjs` for that, but it needs Node's
- * `fs`, `wasi` and `module` on the HOST, which would read the host's disk instead of the box.
- * Lifo runs this generic script instead. It does what that worker does, with three changes:
+ * every wasm thread, and the loader starts the package's own `wasi-worker.mjs` in it. That
+ * script runs here, unmodified, as it would in a Node worker thread. What it gets from Node is
+ * the box's version:
  *
- * - The napi-rs runtime (`@napi-rs/wasm-runtime`, `@emnapi/*`, `@tybys/wasm-util`) comes from
- *   the box: the main thread sends the package's own copies, already wrapped as CommonJS
- *   functions, so each binding runs with exactly the runtime version it was built against.
- * - WASI's filesystem is the box's. Every fs call is a blocking request to the thread that
- *   owns the VFS (a SharedArrayBuffer and Atomics.wait), answered by serveFsRequest.
- * - stdout/stderr from the wasm (a Rust panic, say) go to the box's terminal.
+ * - `node:fs`: the box's files. Every call is a blocking request to the thread that owns the
+ *   VFS (a SharedArrayBuffer and Atomics.wait), answered by ./fs-server.ts.
+ * - `node:wasi`: @tybys/wasm-util's WASI on that fs (the same as the box's `wasi`, see
+ *   ../wasi.ts), its stdout/stderr going to the box's terminal.
+ * - `node:worker_threads`: `parentPort` (the channel to the main thread), `workerData` and
+ *   `threadId` from the loader; `node:module`'s createRequire, `node:path`, and a `process`
+ *   with the box's environment and working directory.
+ * - Its other modules (`@napi-rs/wasm-runtime` for older bindings) come from the box's
+ *   node_modules: the main thread sends them, already wrapped as CommonJS functions.
  *
  * It runs as a Node `worker_threads` eval script on a Node host, or as a classic Web Worker
  * from a Blob URL in a browser, and is serialized with Function#toString, so it must not
@@ -27,10 +30,12 @@ export function napiWasiThread(): void {
 		typeof require === 'function';
 	var wt = isNode ? require('node:worker_threads') : null;
 	var port = wt ? wt.parentPort : null;
-	var post = function (msg) {
-		if (port) port.postMessage(msg);
-		else g.postMessage(msg);
-	};
+	// The thread's own way to message the main thread, kept before the worker script replaces
+	// globalThis.postMessage with its own.
+	var nativePost = port
+		? function (msg, transfer) { port.postMessage(msg, transfer); }
+		: g.postMessage.bind(g);
+	var post = function (msg) { nativePost(msg); };
 
 	// ── The box's fs, one blocking request at a time ──
 	// Response layout (Int32 words): [0] status 0 pending, 1 ok, 2 threw, 3 too big;
@@ -134,8 +139,70 @@ export function napiWasiThread(): void {
 		return fs;
 	}
 
+	// ── Node's path, POSIX, for a browser thread ──
+	function createPath() {
+		function normalizeParts(parts, absolute) {
+			var out = [];
+			for (var i = 0; i < parts.length; i++) {
+				var p = parts[i];
+				if (!p || p === '.') continue;
+				if (p === '..') { if (out.length && out[out.length - 1] !== '..') out.pop(); else if (!absolute) out.push('..'); }
+				else out.push(p);
+			}
+			return out;
+		}
+		function normalize(p) {
+			var absolute = p.charAt(0) === '/';
+			var joined = normalizeParts(p.split('/'), absolute).join('/');
+			return (absolute ? '/' : '') + joined || (absolute ? '/' : '.');
+		}
+		function join() {
+			var parts = Array.prototype.filter.call(arguments, function (a) { return a; });
+			return parts.length ? normalize(parts.join('/')) : '.';
+		}
+		function resolve() {
+			var out = '';
+			for (var i = arguments.length - 1; i >= 0 && out.charAt(0) !== '/'; i--) {
+				if (arguments[i]) out = arguments[i] + (out ? '/' + out : '');
+			}
+			return normalize(out.charAt(0) === '/' ? out : '/' + out);
+		}
+		function dirname(p) {
+			var i = p.lastIndexOf('/');
+			return i < 0 ? '.' : i === 0 ? '/' : p.slice(0, i);
+		}
+		function basename(p, ext) {
+			var b = p.slice(p.lastIndexOf('/') + 1);
+			return ext && b.slice(-ext.length) === ext ? b.slice(0, -ext.length) : b;
+		}
+		function extname(p) {
+			var b = basename(p);
+			var i = b.lastIndexOf('.');
+			return i <= 0 ? '' : b.slice(i);
+		}
+		function parse(p) {
+			var root = p.charAt(0) === '/' ? '/' : '';
+			var base = basename(p);
+			var ext = extname(p);
+			return { root: root, dir: dirname(p), base: base, ext: ext, name: ext ? base.slice(0, -ext.length) : base };
+		}
+		var path = {
+			sep: '/', delimiter: ':', normalize: normalize, join: join, resolve: resolve, dirname: dirname,
+			basename: basename, extname: extname, parse: parse,
+			isAbsolute: function (p) { return p.charAt(0) === '/'; },
+			relative: function (from, to) {
+				var a = resolve(from).split('/').filter(Boolean), b = resolve(to).split('/').filter(Boolean);
+				var i = 0;
+				while (i < a.length && i < b.length && a[i] === b[i]) i++;
+				return a.slice(i).map(function () { return '..'; }).concat(b.slice(i)).join('/');
+			},
+		};
+		path.posix = path;
+		return path;
+	}
+
 	// ── CommonJS over the modules the main thread sent ──
-	function createLoader(modules) {
+	function createLoader(modules, builtins) {
 		var cache = {};
 		// Node threads have setImmediate; a browser Worker doesn't.
 		var setImmediateFn = typeof setImmediate === 'function' ? setImmediate : function (fn) {
@@ -152,9 +219,29 @@ export function napiWasiThread(): void {
 		// (Next's Turbopack fails the build on a require() of a computed name).
 		var nodeRequire = isNode ? g.require : null;
 		function builtin(name) {
-			if (nodeRequire) return nodeRequire(name.indexOf('node:') === 0 ? name : 'node:' + name);
+			var bare = name.indexOf('node:') === 0 ? name.slice(5) : name;
+			if (Object.prototype.hasOwnProperty.call(builtins, bare)) return builtins[bare];
+			if (nodeRequire) return nodeRequire('node:' + bare);
 			throw new Error("Cannot find module '" + name + "' (not available in a WASI thread)");
 		}
+		/** require() as seen from `path`, by the main thread's resolution of its literal requires. */
+		function requireFrom(path) {
+			var deps = (modules[path] && modules[path].deps) || {};
+			return function (spec) {
+				var target = Object.prototype.hasOwnProperty.call(deps, spec) ? deps[spec] : undefined;
+				if (typeof target === 'string') return target.indexOf('builtin:') === 0 ? builtin(target.slice(8)) : load(target);
+				// null: the main thread looked and found nothing; undefined: not a literal require.
+				if (target === null) throw new Error("Cannot find module '" + spec + "' from '" + path + "'");
+				return builtin(spec);
+			};
+		}
+		builtins.module = {
+			createRequire: function (from) {
+				var p = String(from && from.href ? from.href : from);
+				if (p.indexOf('file://') === 0) p = decodeURIComponent(p.slice(7));
+				return requireFrom(p);
+			},
+		};
 		function load(path) {
 			if (cache[path]) return cache[path].exports;
 			var m = modules[path];
@@ -166,19 +253,12 @@ export function napiWasiThread(): void {
 				return module.exports;
 			}
 			var fn = (0, eval)(m.code + '\n//# sourceURL=lifo-wasi-thread://' + path);
-			var req = function (spec) {
-				var target = Object.prototype.hasOwnProperty.call(m.deps, spec) ? m.deps[spec] : undefined;
-				if (typeof target === 'string') return target.indexOf('builtin:') === 0 ? builtin(target.slice(8)) : load(target);
-				// null: the main thread looked and found nothing; undefined: not a literal require.
-				if (target === null) throw new Error("Cannot find module '" + spec + "' from '" + path + "'");
-				return builtin(spec);
-			};
 			var url = 'file://' + path;
 			// Same parameters, in the same order, as the box's module wrapper (node.ts).
 			fn.call(
 				module.exports,
-				module.exports, req, module, path, dirOf(path),
-				console, isNode ? process : undefined, g.Buffer,
+				module.exports, requireFrom(path), module, path, dirOf(path),
+				console, builtins.process, g.Buffer,
 				setTimeout, setInterval, clearTimeout, clearInterval, g,
 				url, { url: url, filename: path, dirname: dirOf(path) },
 				function () { throw new Error('import.meta.resolve is not supported in a WASI thread'); },
@@ -190,88 +270,127 @@ export function napiWasiThread(): void {
 		return load;
 	}
 
+	function evaluateUmd(source) {
+		var module = { exports: {} };
+		new Function('exports', 'module', source)(module.exports, module);
+		return module.exports;
+	}
+
 	function start(init) {
-		var rt = createLoader(init.modules)(init.runtime);
 		var fs = createFs(init.fsBufferSize || 65536);
+		var wasmUtil = evaluateUmd(init.wasi);
 		var printer = function (fd) {
 			return function () {
 				post({ __lifo_stdio__: { fd: fd, text: Array.prototype.map.call(arguments, String).join(' ') + '\n' } });
 			};
 		};
-		var crash = init.crash || {};
-		var raiseCrashFlags = function () {
-			try { if (crash.crashFlag instanceof Int32Array) Atomics.store(crash.crashFlag, 0, 1); } catch (e) {}
-			try { if (crash.addonCrashFlag instanceof Int32Array) Atomics.store(crash.addonCrashFlag, 0, 1); } catch (e) {}
-		};
 
-		// emnapi's thread code expects `self`. A browser Worker has it (a getter that can't be
-		// assigned); a Node thread doesn't.
-		if (g.self !== g) g.self = g;
-		if (port) g.postMessage = function (msg) { port.postMessage(msg); };
+		// The worker script listens on parentPort and calls globalThis.onmessage itself. A
+		// browser Worker has no parentPort: give it one, and keep the script's onmessage out of
+		// the browser's hands (an own property shadows the event handler), so each message
+		// reaches it once.
+		var parentPort = port;
+		if (!parentPort) {
+			var listeners = [];
+			parentPort = {
+				on: function (event, fn) { if (event === 'message') listeners.push(fn); return parentPort; },
+				off: function (event, fn) { listeners = listeners.filter(function (f) { return f !== fn; }); return parentPort; },
+				postMessage: function (msg, transfer) { nativePost(msg, transfer); },
+				start: function () {},
+				ref: function () {},
+				unref: function () {},
+			};
+			parentPort.addListener = parentPort.on;
+			parentPort.removeListener = parentPort.off;
+			g.onmessage = null;
+			Object.defineProperty(g, 'onmessage', { value: null, writable: true, configurable: true, enumerable: true });
+			g.addEventListener('message', function (e) {
+				for (var i = 0; i < listeners.length; i++) listeners[i](e.data);
+			});
+		}
 
-		var handler = new rt.MessageHandler({
-			onLoad: function (o) {
-				var wasi = new rt.WASI({
-					version: 'preview1',
-					args: [],
-					env: init.env || {},
-					preopens: { '/': '/' },
-					fs: fs,
-					print: printer(1),
-					printErr: printer(2),
-				});
-				var options = {
-					childThread: true,
-					wasi: wasi,
-					overwriteImports: function (io) {
-						io.env = Object.assign({}, io.env, io.napi, io.emnapi, { memory: o.wasmMemory });
-						return io;
-					},
-				};
-				if (typeof rt.getDefaultContext === 'function') options.context = rt.getDefaultContext();
-				// Bindings that link emnapi's "basic" archive need the JS async-work and
-				// threadsafe-function plugins on every thread (their own worker script passes them).
-				if (init.plugins && rt.emnapiAsyncWorkPlugin && rt.emnapiTSFNPlugin) {
-					options.plugins = [rt.emnapiAsyncWorkPlugin, rt.emnapiTSFNPlugin];
-				}
-				return rt.instantiateNapiModuleSync(o.wasmModule, options);
+		var env = init.env || {};
+		var builtins = {
+			fs: fs,
+			path: isNode ? require('node:path').posix : createPath(),
+			wasi: {
+				WASI: function WASI(options) {
+					var o = options || {};
+					return new wasmUtil.WASI({
+						version: o.version || 'preview1',
+						args: o.args || [],
+						env: o.env || {},
+						preopens: o.preopens || {},
+						returnOnExit: o.returnOnExit === undefined ? true : o.returnOnExit,
+						fs: fs,
+						print: printer(1),
+						printErr: printer(2),
+					});
+				},
 			},
-		});
-		var beforeReportError = handler.beforeReportError;
-		handler.beforeReportError = function () {
-			raiseCrashFlags();
-			return typeof beforeReportError === 'function' ? beforeReportError.apply(this, arguments) : undefined;
+			worker_threads: {
+				isMainThread: false,
+				parentPort: parentPort,
+				workerData: init.workerData === undefined ? null : init.workerData,
+				threadId: init.threadId,
+				Worker: function Worker() { throw new Error('[lifo] a WASI thread cannot start threads of its own'); },
+			},
+			process: {
+				env: env,
+				argv: ['node'],
+				execArgv: [],
+				platform: 'linux',
+				arch: 'wasm32',
+				pid: 1,
+				versions: isNode ? process.versions : { node: init.nodeVersion },
+				version: 'v' + (isNode ? process.versions.node : init.nodeVersion),
+				cwd: function () { return init.cwd || '/'; },
+				nextTick: function (fn) {
+					var args = Array.prototype.slice.call(arguments, 1);
+					queueMicrotask(function () { fn.apply(null, args); });
+				},
+				emitWarning: function () {},
+				on: function () { return builtins.process; },
+				once: function () { return builtins.process; },
+				off: function () { return builtins.process; },
+				exit: function (code) { throw new Error('process.exit(' + code + ') in a WASI thread'); },
+			},
 		};
-		g.onmessage = function (e) {
-			var data = e && e.data;
-			if (data && data.__napiRsAddonCrashFlag instanceof Int32Array) {
-				crash.addonCrashFlag = data.__napiRsAddonCrashFlag;
-				return;
-			}
-			handler.handle(e);
-		};
+		builtins.worker_threads.default = builtins.worker_threads;
+
+		// Worker scripts written for Node set `self` (emnapi's thread code expects it). A
+		// browser Worker has one already, as a getter that throws on assignment: make it a
+		// plain property, as it is in a Node thread once the script has run.
+		try {
+			Object.defineProperty(g, 'self', { value: g, writable: true, configurable: true, enumerable: true });
+		} catch (e) {
+			if (g.self !== g) g.self = g;
+		}
+
+		createLoader(init.modules, builtins)(init.script);
+	}
+
+	function fail(err) {
+		post({ __lifo_thread_error__: { message: String(err && err.stack || err) } });
+		throw err;
 	}
 
 	if (port) {
-		port.on('message', function (data) {
-			if (g.onmessage) g.onmessage({ data: data });
-		});
 		try {
 			start(wt.workerData);
 		} catch (err) {
-			post({ __lifo_thread_error__: { message: String(err && err.stack || err) } });
-			throw err;
+			fail(err);
 		}
 	} else {
 		// Browser: the first message carries what workerData does on Node.
 		g.onmessage = function (e) {
 			var init = e && e.data && e.data.__lifo_init__;
 			if (!init) return;
+			g.onmessage = null;
 			try {
 				start(init);
 			} catch (err) {
-				post({ __lifo_thread_error__: { message: String(err && err.stack || err) } });
-				throw err;
+				fail(err);
 			}
 		};
 	}

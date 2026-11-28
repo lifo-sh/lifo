@@ -2,21 +2,26 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { VFS } from '../../src/kernel/vfs/index.js';
 import { createFs } from '../../src/node-compat/fs.js';
 import { createActivityTracker } from '../../src/node-compat/activity.js';
-import { createNapiWasiRuntime, embeddedRuntimeSource, isNapiWasiLoader, isWasmThreadsUnavailable, type NapiWasiRuntime } from '../../src/node-compat/napi-wasi/index.js';
+import { createNapiWasiRuntime, isNapiWasiLoader, isWasmThreadsUnavailable, type NapiWasiRuntime } from '../../src/node-compat/napi-wasi/index.js';
 
-// A stand-in for @napi-rs/wasm-runtime, run inside the WASI thread. Its WASI constructor is
-// the probe: it uses the `fs` the thread hands it (the box's, over the blocking channel) the
-// way @tybys/wasm-util does, and posts what it saw back to the main thread.
-const FAKE_RUNTIME = `
-function MessageHandler(opts) { this.onLoad = opts.onLoad; }
-MessageHandler.prototype.handle = function (e) {
-  var d = e.data && e.data.__emnapi__;
-  if (!d || d.type !== 'load') return;
-  try { this.onLoad(d.payload); }
-  catch (err) { postMessage({ probe: 'error', message: String(err && err.stack || err) }); }
-};
-function WASI(o) {
-  var fs = o.fs, out = {};
+// A package's own wasi-worker.mjs, cut down to what it does with its host: it takes `fs`,
+// `wasi`, `worker_threads`, `module` and `path` from Node and `process` for env and cwd, and
+// (in older bindings) requires @napi-rs/wasm-runtime from node_modules. Its probe answers the
+// first message with what it saw: the box's fs over the blocking channel, a WASI on it, and
+// the loader's workerData.
+const WORKER_SCRIPT = `
+var fs = require('node:fs');
+var createRequire = require('node:module').createRequire;
+var parse = require('node:path').parse;
+var WASI = require('node:wasi').WASI;
+var wt = require('node:worker_threads');
+var require = createRequire(__importMetaUrl);
+var runtime = require('@napi-rs/wasm-runtime');
+wt.parentPort.on('message', function (data) { globalThis.onmessage({ data: data }); });
+globalThis.postMessage = function (msg) { wt.parentPort.postMessage(msg); };
+globalThis.onmessage = function (e) {
+  if (!e.data || e.data.type !== 'probe') return;
+  var out = {};
   var st = fs.statSync('/data/hello.txt', { bigint: true });
   out.size = typeof st.size + ':' + String(st.size);
   out.isFile = st.isFile();
@@ -24,7 +29,7 @@ function WASI(o) {
   out.mtimeIsDate = st.mtime instanceof Date;
   out.dirents = fs.readdirSync('/data', { withFileTypes: true })
     .map(function (d) { return d.name + (d.isDirectory() ? '/' : ''); }).sort();
-  try { fs.openSync('/data/missing', 0); out.missing = 'no error'; } catch (e) { out.missing = e.code; }
+  try { fs.openSync('/data/missing', 0); out.missing = 'no error'; } catch (err) { out.missing = err.code; }
   var fd = fs.openSync('/data/hello.txt', 0);
   var shared = new Uint8Array(new SharedArrayBuffer(5));
   out.readShared = fs.readSync(fd, shared, 0, 5, 0) + ':' + new TextDecoder().decode(shared.slice());
@@ -35,15 +40,17 @@ function WASI(o) {
   var w = fs.openSync('/data/out.txt', 0x241);
   fs.writeSync(w, new TextEncoder().encode('from a thread'));
   fs.closeSync(w);
-  o.print('printed from wasm');
-  postMessage({ probe: 'done', out: out, env: o.env.PROBE_ENV, preopens: o.preopens });
-}
-module.exports = { MessageHandler: MessageHandler, WASI: WASI, instantiateNapiModuleSync: function () { return {}; } };
+  var wasi = new WASI({ version: 'preview1', env: process.env, preopens: { [parse(process.cwd()).root]: '/' } });
+  out.wasiImports = typeof wasi.wasiImport.fd_write + ',' + typeof wasi.wasiImport.path_open;
+  out.runtime = runtime.name;
+  out.thread = [wt.isMainThread, typeof wt.threadId, wt.workerData && wt.workerData.flag instanceof Int32Array].join();
+  postMessage({ probe: 'done', out: out, env: process.env.PROBE_ENV, cwd: process.cwd() });
+};
 `;
 
-const RUNTIME_FILES: Record<string, string> = {
-	'/app/node_modules/@napi-rs/wasm-runtime/runtime.cjs': FAKE_RUNTIME,
-	'/app/node_modules/x-wasm32-wasi/wasi-worker.mjs': '// uses emnapiAsyncWorkPlugin',
+const BOX_FILES: Record<string, string> = {
+	'/app/node_modules/x-wasm32-wasi/wasi-worker.mjs': WORKER_SCRIPT,
+	'/app/node_modules/@napi-rs/wasm-runtime/runtime.cjs': 'module.exports = { name: "the package runtime" };',
 };
 
 function setup() {
@@ -61,21 +68,20 @@ function setup() {
 	const runtime = createNapiWasiRuntime({
 		getFs: () => fs as unknown as Record<string, unknown>,
 		env: { PROBE_ENV: 'from the box' },
+		cwd: () => '/data/sub',
 		stdout: { write: (s) => stdout.push(s) },
 		stderr: { write: (s) => stderr.push(s) },
 		activity,
 		readFile: (p) => {
-			if (!(p in RUNTIME_FILES)) throw new Error(`no ${p}`);
-			return RUNTIME_FILES[p];
+			if (!(p in BOX_FILES)) throw new Error(`no ${p}`);
+			return BOX_FILES[p];
 		},
-		exists: (p) => p in RUNTIME_FILES,
-		resolve: (spec) => (spec === '@napi-rs/wasm-runtime' ? '/app/node_modules/@napi-rs/wasm-runtime/runtime.cjs' : null),
-		compile: (source) => `(function (exports, require, module) {\n${source}\n})`,
-		evaluate: (source) => {
-			const module = { exports: {} as unknown };
-			new Function('exports', 'require', 'module', source)(module.exports, () => { throw new Error('no require'); }, module);
-			return module.exports;
+		exists: (p) => p in BOX_FILES,
+		resolve: (spec) => {
+			if (spec.startsWith('node:')) return `builtin:${spec.slice(5)}`;
+			return spec === '@napi-rs/wasm-runtime' ? '/app/node_modules/@napi-rs/wasm-runtime/runtime.cjs' : null;
 		},
+		compile: (source) => `(function (exports, require, module, __filename, __dirname, console, process, Buffer, setTimeout, setInterval, clearTimeout, clearInterval, global, __importMetaUrl) {\n${source}\n})`,
 	});
 	return { vfs, fs, stdout, stderr, activity, runtime };
 }
@@ -95,34 +101,16 @@ describe('napi-wasi', () => {
 		expect(isNapiWasiLoader(`// mentions @napi-rs/wasm-runtime but loads nothing`)).toBe(false);
 	});
 
-	it("gives the loader a WASI on the box's fs", () => {
+	it("runs the package's worker script in a thread, on the box's fs, wasi and environment", async () => {
 		const env = setup();
 		runtime = env.runtime;
-		let options: Record<string, unknown> | null = null;
-		const loaderRequire = (id: string) => {
-			expect(id).toBe('@napi-rs/wasm-runtime');
-			return { WASI: function (o: Record<string, unknown>) { options = o; } };
-		};
-		const { wasi } = runtime.modulesFor('/app/node_modules/x-wasm32-wasi/x.wasi.cjs', loaderRequire);
-		new (wasi as { WASI: new (o: unknown) => unknown }).WASI({ version: 'preview1', env: { A: '1' }, preopens: { '/': '/host' } });
-		expect(options!.fs).toBe(env.fs);
-		expect(options!.preopens).toEqual({ '/': '/' });
-		expect(options!.env).toEqual({ A: '1' });
-		(options!.print as (s: string) => void)('hi');
-		expect(env.stdout.join('')).toBe('hi\n');
-	});
-
-	it("runs a thread that reaches the box's fs through the blocking channel", async () => {
-		const env = setup();
-		runtime = env.runtime;
-		const { worker_threads } = runtime.modulesFor('/app/node_modules/x-wasm32-wasi/x.wasi.cjs', () => ({}));
+		const { worker_threads } = runtime.modulesFor('/app/node_modules/x-wasm32-wasi/x.wasi.cjs');
 		const Worker = (worker_threads as { Worker: new (f: string, o: unknown) => { on(e: string, fn: (d: unknown) => void): void; postMessage(m: unknown): void } }).Worker;
-		const w = new Worker('/app/node_modules/x-wasm32-wasi/wasi-worker.mjs', {});
-		const result = await new Promise<{ probe: string; out: Record<string, unknown>; env: string; preopens: unknown; message?: string }>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error('the thread never answered')), 15000);
+		const w = new Worker('/app/node_modules/x-wasm32-wasi/wasi-worker.mjs', { workerData: { flag: new Int32Array(new SharedArrayBuffer(4)) } });
+		const result = await new Promise<{ probe: string; out: Record<string, unknown>; env: string; cwd: string }>((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error(`the thread never answered ${env.stderr.join('')}`)), 15000);
 			w.on('message', (d) => {
-				const data = d as { probe?: string };
-				if (data.probe) {
+				if ((d as { probe?: string }).probe) {
 					clearTimeout(timer);
 					resolve(d as never);
 				}
@@ -131,10 +119,9 @@ describe('napi-wasi', () => {
 				clearTimeout(timer);
 				reject(e);
 			});
-			w.postMessage({ __emnapi__: { type: 'load', payload: { wasmModule: null, wasmMemory: null } } });
+			w.postMessage({ type: 'probe' });
 		});
-		expect(result.message).toBeUndefined();
-		expect(result.probe).toBe('done');
+		expect(env.stderr.join('')).toBe('');
 		expect(result.out).toEqual({
 			size: 'bigint:11',
 			isFile: true,
@@ -145,11 +132,13 @@ describe('napi-wasi', () => {
 			readShared: '5:hello',
 			readPlain: '5:world',
 			bigListing: 3000,
+			wasiImports: 'function,function',
+			runtime: 'the package runtime',
+			thread: 'false,number,true',
 		});
 		expect(result.env).toBe('from the box');
-		expect(result.preopens).toEqual({ '/': '/' });
+		expect(result.cwd).toBe('/data/sub');
 		expect(env.vfs.readFileString('/data/out.txt')).toBe('from a thread');
-		expect(env.stdout.join('')).toContain('printed from wasm\n');
 	});
 
 	it('counts promise-returning addon calls as pending work', async () => {
@@ -217,42 +206,5 @@ describe('a wasm addon the host cannot run', () => {
 		const code = await node({ args: ['/tmp/load.mjs'], env: {}, cwd: '/tmp', vfs, stdout: out, stderr: err, signal: new AbortController().signal });
 		expect(code).toBe(1);
 		expect(err.text).toBe('');
-	});
-});
-
-describe('loaders that bundle their runtime', () => {
-	// The shape of rolldown 1.3.4's rolldown-binding.wasi.cjs, cut down.
-	const LOADER = [
-		'var __commonJSMin = (cb, mod) => () => (mod || (cb((mod = { exports: {} }).exports, mod, mod.exports), cb = null), mod.exports);',
-		'// ../../node_modules/.pnpm/@emnapi+runtime@2.0.0-beta.2/node_modules/@emnapi/runtime/index.cjs',
-		'var require_runtime$1 = /* @__PURE__ */ __commonJSMin(((exports, module) => {',
-		'\tmodule.exports.getDefaultContext = () => "ctx";',
-		'}));',
-		'// ../../node_modules/.pnpm/@napi-rs+wasm-runtime@1.2.6/node_modules/@napi-rs/wasm-runtime/runtime.cjs',
-		'var require_runtime = /* @__PURE__ */ __commonJSMin(((exports, module) => {',
-		'\tfunction WASI(o) { this.o = o; }',
-		'\tmodule.exports = { MessageHandler: function () {}, instantiateNapiModuleSync: function () {}, WASI, getDefaultContext: require_runtime$1().getDefaultContext };',
-		'}));',
-		'// src/rolldown-binding.wasi.cjs',
-		'const { WASI: __nodeWASI } = require("node:wasi");',
-		'const { Worker } = require("node:worker_threads");',
-		'const { instantiateNapiModuleSync: __emnapiInstantiateNapiModuleSync } = require_runtime();',
-		'module.exports = {};',
-	].join('\n');
-
-	it('is recognised, and its runtime is cut out as a module of its own', () => {
-		expect(isNapiWasiLoader(LOADER)).toBe(true);
-		const src = embeddedRuntimeSource(LOADER)!;
-		expect(src).not.toContain('require("node:wasi")');
-		const module = { exports: {} as Record<string, unknown> };
-		new Function('exports', 'module', src)(module.exports, module);
-		expect(Object.keys(module.exports).sort()).toEqual(['MessageHandler', 'WASI', 'getDefaultContext', 'instantiateNapiModuleSync']);
-		expect((module.exports.getDefaultContext as () => string)()).toBe('ctx');
-	});
-
-	it('is absent from loaders that require @napi-rs/wasm-runtime', () => {
-		const old = `const { WASI } = require('node:wasi');\nconst { instantiateNapiModuleSync, getDefaultContext } = require('@napi-rs/wasm-runtime');\n`;
-		expect(isNapiWasiLoader(old)).toBe(true);
-		expect(embeddedRuntimeSource(old)).toBeNull();
 	});
 });
