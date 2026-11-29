@@ -140,6 +140,11 @@ describe('lexer', () => {
     it('handles # at start', () => {
       expect(values('# full comment')).toEqual([]);
     });
+
+    it('keeps # inside a word', () => {
+      expect(values('nix run nixpkgs#hello # run it')).toEqual(['nix', 'run', 'nixpkgs#hello']);
+      expect(values('echo a#b c#;echo d #e')).toEqual(['echo', 'a#b', 'c#', ';', 'echo', 'd']);
+    });
   });
 
   describe('command substitution', () => {

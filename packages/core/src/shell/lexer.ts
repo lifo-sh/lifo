@@ -293,9 +293,11 @@ function isOperatorBreak(ch: string): boolean {
     || ch === '>' || ch === '<' || ch === '\n' || ch === '(' || ch === ')';
 }
 
+// '#' is not here: it starts a comment only at the start of a word (as in sh), so `nixpkgs#hello`
+// and `a#b` are one word each.
 function isWordBreak(ch: string): boolean {
   return ch === ' ' || ch === '\t' || ch === '|' || ch === '&' || ch === ';'
-    || ch === '>' || ch === '<' || ch === '#' || ch === '\n' || ch === '(' || ch === ')';
+    || ch === '>' || ch === '<' || ch === '\n' || ch === '(' || ch === ')';
 }
 
 function readWord(input: string, pos: number): { token: Token; end: number } | null {
