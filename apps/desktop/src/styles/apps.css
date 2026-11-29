@@ -1193,3 +1193,43 @@
   text-overflow: ellipsis;
 }
 
+/* Activity Monitor: Apps and their windows */
+.lf-table.apps .lf-table-head,
+.lf-table.apps .lf-table-row {
+  grid-template-columns: minmax(180px, 1fr) 56px 80px 84px auto;
+}
+.lf-table-row.app-row {
+  margin-top: 4px;
+  font-weight: 600;
+}
+.lf-table-row.win-row > span:first-child {
+  padding-left: 30px;
+}
+.lf-act-app {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lf-act-icon {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.lf-act-icon svg,
+.lf-act-icon img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.lf-act-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+.lf-act-actions {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+  padding: 2px 0;
+}
