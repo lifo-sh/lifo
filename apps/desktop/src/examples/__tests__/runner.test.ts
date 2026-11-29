@@ -110,6 +110,20 @@ describe('example runner (through window.lifo.desktop.examples)', () => {
     expect(seen.at(-1)).toBe('express:ready');
   });
 
+  it('warms esbuild before typing a Vite example\'s commands, and not for Express', async () => {
+    let release!: () => void;
+    const warmed = new Promise<void>((r) => (release = r));
+    (f.examples as unknown as { d: { warmEsbuild: () => Promise<void> } }).d.warmEsbuild = () => warmed;
+    await f.api.examples.open('express');
+    expect(f.typed.map((t) => t[1])).toEqual(['npm install && npm start']);
+    const run = await f.api.examples.open('vite-react');
+    expect(run.terminal).not.toBeNull();
+    expect(f.typed).toHaveLength(1);
+    release();
+    await until(() => f.typed.length === 2);
+    expect(f.typed[1]).toEqual([run.terminal, 'npm install && npm run dev', undefined]);
+  });
+
   it('rejects unknown and missing ids', async () => {
     await expect(f.api.examples.open('nope')).rejects.toMatchObject({ code: 'not_found' });
     await expect(f.api.examples.open('next-app')).rejects.toBeInstanceOf(DesktopError);

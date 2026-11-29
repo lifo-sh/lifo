@@ -35,6 +35,8 @@ export interface RunnerDeps {
   area(): Rect;
   compact(): boolean;
   onWindowClose(handler: (windowId: string) => void): () => void;
+  /** Load esbuild-wasm in the box (see ExampleDef.esbuild); resolves when it's ready or gave up. */
+  warmEsbuild?(): Promise<void>;
   /** How often to look for the server's port, in ms. */
   pollMs?: number;
 }
@@ -147,7 +149,10 @@ export class ExampleRunner {
     const term = this.d.launch('terminal', folder);
     if (!term) throw new DesktopError('unavailable', 'the Terminal could not open');
     run.terminal = term.state.id;
-    this.d.runInTerminal(run.terminal, def.command, def.env);
+    const termId = run.terminal;
+    const type = () => run.terminal === termId && this.d.runInTerminal(termId, def.command, def.env);
+    if (def.esbuild && this.d.warmEsbuild) void this.d.warmEsbuild().then(type);
+    else type();
 
     if (!compact) {
       if (def.port === undefined) {

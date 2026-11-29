@@ -39,6 +39,13 @@ export interface ExampleDef {
   main: string;
   /** A note for the card, e.g. that the install is large. */
   note?: string;
+  /**
+   * It runs esbuild (Vite does, and Lifo News builds with it): esbuild-wasm is loaded before its
+   * commands are typed. Until Lifo's node counts esbuild's start-up as work, a cold `vite` returns
+   * to the prompt before it listens (tasker item-mwcftl2q-jjcgu); lifo.sh's live demos warm it
+   * the same way.
+   */
+  esbuild?: boolean;
   /** Card logo (SVG markup). */
   logo: string;
 }
@@ -66,6 +73,7 @@ export const EXAMPLES: ExampleDef[] = [
     command: NPM_DEV,
     port: 5173,
     main: 'src/App.jsx',
+    esbuild: true,
     logo: EXAMPLE_LOGOS.react,
   },
   {
@@ -78,6 +86,7 @@ export const EXAMPLES: ExampleDef[] = [
     command: NPM_DEV,
     port: 5173,
     main: 'src/App.tsx',
+    esbuild: true,
     logo: EXAMPLE_LOGOS.reactTs,
   },
   {
@@ -103,6 +112,7 @@ export const EXAMPLES: ExampleDef[] = [
     command: NPM_DEV,
     port: 3000,
     main: 'src/routes/index.tsx',
+    esbuild: true,
     logo: EXAMPLE_LOGOS.tanstack,
   },
   {
@@ -138,6 +148,7 @@ export const EXAMPLES: ExampleDef[] = [
     command: withSupabase('npm run dev'),
     port: 5173,
     main: 'src/App.tsx',
+    esbuild: true,
     logo: EXAMPLE_LOGOS.supabase,
   },
   {
@@ -150,6 +161,7 @@ export const EXAMPLES: ExampleDef[] = [
     command: withSupabase('npm start'),
     port: 3000,
     main: 'src/App.jsx',
+    esbuild: true,
     logo: EXAMPLE_LOGOS.news,
   },
   {

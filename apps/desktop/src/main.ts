@@ -34,6 +34,22 @@ import { Notifications } from './core/Notifications';
 import { createDesktopAPI, createDesktopCommand, appFromSpec, createPanel, type DesktopAPI, type MenuItemSpec } from './api';
 import { createFirefoxBrowserCommand } from 'lifo-pkg-agent/firefox';
 
+let esbuildWarm: Promise<void> | null = null;
+
+/**
+ * Load esbuild-wasm in the box once, from a throwaway script. A cold `vite` otherwise returns to
+ * the prompt before it listens: Lifo's node doesn't count esbuild's start-up as pending work
+ * (tasker item-mwcftl2q-jjcgu; lifo.sh's live demos warm it the same way). Never rejects.
+ */
+function warmEsbuild(box: DesktopBox): Promise<void> {
+  const script = '/tmp/.lifo-esbuild-warm.mjs';
+  box.vfs.writeFile(script, "const esbuild = await import('esbuild');\nawait esbuild.transform('let ok = true', { loader: 'js' });\n");
+  return box.sandbox.commands.run(`node ${script}`, { timeout: 60000 }).then(
+    () => undefined,
+    () => undefined,
+  );
+}
+
 async function boot() {
   const root = document.getElementById('desktop-root')!;
   const settings = new Settings();
@@ -332,6 +348,7 @@ async function boot() {
     area: () => wm.area(),
     compact: () => wm.compact(),
     onWindowClose: (fn) => bus.on('window:close', ({ windowId }) => fn(windowId)),
+    warmEsbuild: () => (esbuildWarm ??= warmEsbuild(box)),
   });
   examples.onChange((run) => bus.emit('example:change', { id: run.id, state: run.state, port: run.port }));
   api = createDesktopAPI({
