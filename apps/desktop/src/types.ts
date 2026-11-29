@@ -46,6 +46,11 @@ export interface AppDefinition {
   singleton?: boolean;
   /** Don't show in the dock or Spotlight's app list. */
   hidden?: boolean;
+  /**
+   * Open a window when the desktop starts, like a login item. People can turn it off (or on) in
+   * System Settings > Login Items; their choice is remembered and wins over this.
+   */
+  launchAtStartup?: boolean;
   createInstance(ctx: AppContext, arg?: string): AppInstance;
 }
 

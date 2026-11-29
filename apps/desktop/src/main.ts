@@ -376,6 +376,10 @@ async function boot() {
     },
     theme: () => settings.theme(),
     screen: () => ({ width: window.innerWidth, height: window.innerHeight }),
+    startup: {
+      get: (def) => settings.opensAtLogin(def.id, !!def.launchAtStartup),
+      set: (id, on) => settings.setOpensAtLogin(id, on),
+    },
     examples,
   });
 
@@ -394,7 +398,11 @@ async function boot() {
   splash.classList.add('fade-out');
   setTimeout(() => splash.remove(), 500);
 
-  registry.launch('finder', ctx, HOME);
+  // Login items: the apps that open at startup, in registry order (Finder first, so the last
+  // one, Examples by default, is in front).
+  for (const def of registry.getAll()) {
+    if (settings.opensAtLogin(def.id, !!def.launchAtStartup)) registry.launch(def.id, ctx);
+  }
   window.dispatchEvent(new CustomEvent('lifo:desktop-ready', { detail: api }));
 }
 

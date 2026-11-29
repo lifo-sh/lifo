@@ -71,6 +71,8 @@ export interface DesktopDeps {
   addMenu(menu: { label: string; items: MenuItemSpec[] }): () => void;
   theme(): 'dark' | 'light';
   screen(): { width: number; height: number };
+  /** Login items: whether an app opens at startup (the person's choice, else its default), and changing it. */
+  startup: { get(def: AppDefinition): boolean; set(appId: string, on: boolean): void };
   /** The example runner (src/examples/runner.ts). */
   examples: {
     list(): ExampleInfo[];
@@ -141,6 +143,7 @@ export function createDesktopAPI(d: DesktopDeps): DesktopAPI {
     hidden: !!def.hidden,
     builtin: registry.isBuiltin(def.id),
     pinned: d.pinned.includes(def.id),
+    launchAtStartup: d.startup.get(def),
     windows: wm.getWindowsByApp(def.id).length,
   });
 
@@ -330,6 +333,13 @@ export function createDesktopAPI(d: DesktopDeps): DesktopAPI {
         const def = findApp(appId ?? '');
         if (!def) throw notFound(`no app "${appId}"`);
         return wm.quitApp(def.id, !!opts.force);
+      },
+      setLaunchAtStartup(appId, on) {
+        const def = findApp(appId ?? '');
+        if (!def) throw notFound(`no app "${appId}"`);
+        if (typeof on !== 'boolean') throw invalid('setLaunchAtStartup needs true or false');
+        d.startup.set(def.id, on);
+        return appInfo(def);
       },
     },
 

@@ -27,7 +27,9 @@ w1  finder    -        210  117 860x520  user
 
 ## Examples
 
-The Examples app (second in the Dock) has the playground's example projects as cards: React +
+The Examples app (second in the Dock, and open when the desktop starts until you turn that off
+with its checkbox or in System Settings > Login Items) has the playground's example projects as
+cards: React +
 Vite, React + TypeScript, Express, Postgres (PGlite), a Supabase todo app and Lifo News on tinbase,
 Expo, Expo Router and Expo + Supabase, plus Next.js and TanStack Start where the playground has
 their templates. Running one:
@@ -37,6 +39,10 @@ their templates. Running one:
 2. opens Code on its main file, top left, and a Terminal in its folder, bottom left, which types
    its commands (`npm install && npm run dev`, for example),
 3. when its server listens and answers, opens the Browser on it in the right half.
+
+Examples you'd edit run their dev servers, so a save in Code hot-reloads the page: Lifo News runs
+`npm run dev` (Vite, proxying `/rest/v1` and `/auth/v1` to tinbase) rather than `npm start`, its
+production server, which bundles `src/` once when it starts.
 
 On a small screen Code is skipped and the Terminal takes the left half. An example that only
 prints (PGlite) gets the Terminal on the left and Code on the right. Running an example that is
@@ -84,6 +90,14 @@ Ctrl) to toggle; a click on empty space clears it, Escape while dragging puts th
 selection back. It works with a mouse, a pen or a finger. The selected icons then act together:
 Enter (or ⌘↓) opens them, ⌘⌫ or Delete moves them to the Trash, dragging one drags them all, and
 ⌘A (Ctrl+A) selects every icon. Finder's icon and list views select the same way.
+
+## Login items
+
+Apps can open when the desktop starts. Finder and Examples do by default; System Settings >
+Login Items turns any app on or off, and the choice is kept in this browser. From code:
+`desktop.apps.setLaunchAtStartup('terminal', true)`, and `AppInfo.launchAtStartup` says
+whether an app opens at startup. Apps open in the order they're registered, so the last one is
+in front.
 
 ## Windows and targets
 
@@ -230,6 +244,7 @@ interface DesktopAPI {
     register(spec: AppSpec | AppDefinition): AppInfo;
     unregister(appId): Promise<boolean>;
     quit(appId, { force? }?): Promise<boolean>;
+    setLaunchAtStartup(appId, on): AppInfo;           // a login item (remembered)
   };
 
   open(target, arg?): Promise<WindowInfo>;
@@ -253,7 +268,8 @@ interface WindowInfo {
 
 interface AppInfo {
   id: string; name: string; extensions: string[];
-  singleton: boolean; hidden: boolean; builtin: boolean; pinned: boolean; windows: number;
+  singleton: boolean; hidden: boolean; builtin: boolean; pinned: boolean;
+  launchAtStartup: boolean; windows: number;
 }
 ```
 

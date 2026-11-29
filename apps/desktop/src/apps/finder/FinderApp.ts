@@ -485,5 +485,6 @@ export const finderDefinition: AppDefinition = {
   chrome: 'unified',
   size: { width: 860, height: 520 },
   minSize: { width: 480, height: 280 },
+  launchAtStartup: true,
   createInstance: (ctx, arg) => new FinderInstance(ctx, arg),
 };

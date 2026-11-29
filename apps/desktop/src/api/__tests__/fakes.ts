@@ -124,7 +124,7 @@ export function fakeDesktop() {
   const bus = new EventBus();
   const registry = new AppRegistry();
   for (const def of [
-    app('finder', 'Finder'),
+    app('finder', 'Finder', { launchAtStartup: true }),
     app('terminal', 'Terminal'),
     app('browser', 'Browser', { extensions: ['.html', '.htm'] }),
     app('firefox', 'Firefox', { singleton: true }),
@@ -144,6 +144,7 @@ export function fakeDesktop() {
   const menus: string[] = [];
   const pinned = ['finder', 'terminal', 'browser', 'firefox', 'textedit'];
   let webApp = 'firefox';
+  const loginItems: Record<string, boolean> = {};
   /** The box's files (path -> text) and listening ports, for the example runner. */
   const written = new Map<string, string>();
   const dirs = new Set<string>();
@@ -219,6 +220,10 @@ export function fakeDesktop() {
     },
     theme: () => 'dark',
     screen: () => ({ width: 1280, height: 812 }),
+    startup: {
+      get: (def) => loginItems[def.id] ?? !!def.launchAtStartup,
+      set: (id, on) => void (loginItems[id] = on),
+    },
     examples,
   });
 

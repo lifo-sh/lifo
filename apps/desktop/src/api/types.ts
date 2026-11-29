@@ -41,6 +41,8 @@ export interface AppInfo {
   /** Shipped with the desktop (can't be unregistered or replaced). */
   builtin: boolean;
   pinned: boolean;
+  /** Opens when the desktop starts (System Settings > Login Items). */
+  launchAtStartup: boolean;
   /** Open windows. */
   windows: number;
 }
@@ -231,6 +233,8 @@ export interface DesktopAPI {
     unregister(appId: string): Promise<boolean>;
     /** Close all of an app's windows; false when one refused. */
     quit(appId: string, opts?: { force?: boolean }): Promise<boolean>;
+    /** Open the app when the desktop starts, or not. Remembered in this browser. */
+    setLaunchAtStartup(appId: string, on: boolean): AppInfo;
   };
 
   /**

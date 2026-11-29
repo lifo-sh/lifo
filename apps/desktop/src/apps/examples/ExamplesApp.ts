@@ -39,6 +39,7 @@ class ExamplesInstance implements AppInstance {
     this.body = h('div', { class: 'lf-examples-body' });
     container.append(h('div', { class: 'lf-examples' }, toolbar, this.body));
     this.off.push(this.ctx.eventBus.on('example:change', () => this.render()));
+    this.off.push(this.ctx.settings.onChange(() => this.render()));
     this.render();
   }
 
@@ -70,8 +71,17 @@ class ExamplesInstance implements AppInstance {
       ...sections,
       ...(list.length ? [] : [h('div', { class: 'lf-empty' }, `No example matches “${this.filter}”`)]),
       h('p', { class: 'lf-examples-foot' }, 'From a Terminal: ', h('code', {}, 'desktop examples'), ' lists them, ', h('code', {}, `desktop examples open ${all[0]?.id ?? 'vite-react'}`), ' runs one.'),
+      this.startupToggle(),
     );
     this.body.scrollTop = scroll;
+  }
+
+  /** "Show at startup": this app's login item, the same switch as in System Settings. */
+  private startupToggle(): HTMLElement {
+    const box = h('input', { type: 'checkbox', class: 'lf-checkbox' }) as HTMLInputElement;
+    box.checked = !!this.ctx.desktop.apps.get('examples')?.launchAtStartup;
+    box.addEventListener('change', () => this.ctx.desktop.apps.setLaunchAtStartup('examples', box.checked));
+    return h('label', { class: 'lf-examples-startup' }, box, 'Show Examples when Lifo Desktop starts');
   }
 
   private card(e: ExampleInfo): HTMLElement {
@@ -206,6 +216,8 @@ export const examplesDefinition: AppDefinition = {
   icon: APP_ICONS.examples,
   chrome: 'unified',
   singleton: true,
+  // The welcome: shown when the desktop starts until it's turned off (its checkbox, or Settings).
+  launchAtStartup: true,
   size: { width: 900, height: 620 },
   minSize: { width: 460, height: 320 },
   createInstance: (ctx, arg) => {
