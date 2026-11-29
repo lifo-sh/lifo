@@ -42,8 +42,10 @@ export async function compressGzip(data: Uint8Array): Promise<Uint8Array> {
 export async function decompressGzip(data: Uint8Array): Promise<Uint8Array> {
   const ds = new DecompressionStream('gzip');
   const writer = ds.writable.getWriter();
-  writer.write(data as unknown as ArrayBuffer);
-  writer.close();
+  // Data that isn't gzip fails both sides of the stream: the read below rejects with the error, so
+  // the writer's own rejections are dropped here rather than left unhandled.
+  writer.write(data as unknown as ArrayBuffer).catch(() => {});
+  writer.close().catch(() => {});
 
   const reader = ds.readable.getReader();
   const chunks: Uint8Array[] = [];
