@@ -36,6 +36,11 @@ export type { WsPipe, WsPipeHooks, WsPipeOptions } from './kernel/network/ws-pip
 // is injected rather than imported so this entry stays browser-safe.
 export { exposePort } from './kernel/network/expose.js';
 export type { ExposePortOptions, ExposedPort, HostHttpModule, HostHttpServer } from './kernel/network/expose.js';
+
+// Name resolution against the box's /etc/hosts: is a host this box (loopback),
+// an address the file maps it to, or a name for real DNS.
+export { resolveHost, parseHosts, isLoopbackAddress } from './kernel/network/hosts.js';
+export type { HostResolution } from './kernel/network/hosts.js';
 export type {
 	VmWebSocket,
 	VmMessageEvent,
