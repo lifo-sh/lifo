@@ -54,17 +54,19 @@ what's needed and keeps it out of the box:
   compiled to WebAssembly, boots on first use (about 0.1 s) with the store at `/nix`. Each run
   mounts the box's files into the guest and starts the program with the box as its root.
 
-On a Linux machine that has Nix installed (a container, for instance), `nix` runs the host's own
-Nix with the same arguments instead, natively, with nothing emulated.
+On a Linux machine that has Nix installed (a Docker container, for instance), `nix` runs the
+host's own Nix with the same arguments instead, natively, with nothing emulated.
 
 ## Where it runs
 
 | Where | How | Notes |
 | --- | --- | --- |
-| Browsers with JSPI: Chrome and Edge 137+, Firefox 153+, Safari 27+ | The WebAssembly guest | The kernel (about 12 MB) loads from jsDelivr on first use. The guest reaches the internet only through a [Wisp](https://github.com/MercuryWorkshop/wisp-protocol) relay (`LIFO_NIX_WISP`); lifo.sh's playground passes its own. |
+| Browsers with JSPI: Chrome and Edge 137+, Firefox 153+, Safari 27+ | The WebAssembly guest | The kernel (about 12 MB) loads from jsDelivr on first use. The guest reaches the internet only through a [Wisp](https://github.com/MercuryWorkshop/wisp-protocol) relay (`LIFO_NIX_WISP`); lifo.sh's playground passes its own. Tested in Chrome. |
 | Node.js 24+ | The WebAssembly guest, in a worker thread | Node 24 has JSPI behind a flag, which the package turns on. The guest uses the host's sockets. Downloads are kept in `~/.cache/lifo-nix`. |
-| Linux with Nix installed (a container, Lifo Cloud's container boxes) | The host's Nix, natively | Any system Nix supports, x86_64 included. Without Nix installed, the WebAssembly guest runs here too, as in Node.js. |
-| Edge isolates (Cloudflare Workers, Vercel Edge) | Not supported | These platforms don't allow compiling WebAssembly at run time and cap memory at 128 MB, so the guest can't start. Run `nix` from Node.js or a container instead. |
+| Linux with Nix installed, such as a Docker container | The host's Nix, natively | Detected on the PATH (`nix`, or `nix-portable`, which works but is slow to start). Any system Nix supports, x86_64 included. `LIFO_NIX_BACKEND=guest` forces the guest. Tested in `node:24-bookworm-slim` with single-user Nix 2.36. |
+| Linux without Nix, such as a plain Node.js container | The WebAssembly guest | Same as Node.js. Tested in `node:24-bookworm-slim`, including https from the guest. |
+| Lifo Cloud | Not yet | A cloud box is a workerd isolate. The guest has run in a workerd isolate with a cloud box's settings, so this is on the way; it isn't wired into cloud boxes yet. |
+| Cloudflare Workers, Vercel Edge | No | Cloudflare gives an isolate 128 MB, which the guest's memory, kernel and packages don't fit in, and only instantiates precompiled WebAssembly, while the guest compiles code as it runs. Vercel Edge doesn't allow compiling WebAssembly at run time at all. Run `nix` from Node.js or a container instead. |
 
 ## Downloads
 
