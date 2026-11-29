@@ -109,13 +109,53 @@ export class FirefoxFrame {
     const wisp = await this.opts.wispUrl();
     if (!wisp) throw new Error(this.opts.noRelayMessage ?? 'no network relay for Firefox');
     const local = this.opts.box ? await import('./local-network.js') : null;
+    // This build of Gecko aborts while starting its threads when this page's main thread is busy
+    // then (a build or a dev server running in the box): a new thread reads its stack size before
+    // it is set ("stackHigh must be higher then stackLow"). So the engine starts once the page is
+    // quiet, and when it aborts anyway it starts again in a fresh frame.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        this.win = await this.startEngine(gen, attempt, wisp, local);
+        break;
+      } catch (e) {
+        if (!(e instanceof EngineAborted) || attempt >= ENGINE_STARTS || gen !== this.generation) throw e;
+        this.onStatus('Firefox stopped while starting; starting it again…', 'booting');
+      }
+    }
+    await this.install();
+    await this.evalChrome(PRIVACY_PREFS);
+    // Back or Forward on a page with a beforeunload listener (every Vite dev page) crashes this
+    // build; pages get pagehide listeners instead (no-beforeunload.ts).
+    await this.evalChrome(NO_BEFOREUNLOAD);
+    // Firefox refuses 0.0.0.0 so web pages can't reach services on your machine through it. Here
+    // 0.0.0.0, like localhost, is the box, which pages reach through localhost anyway, and it is the
+    // address dev servers print (http://0.0.0.0:8000), so let it through when there is a box.
+    if (local) await this.evalChrome('Services.prefs.setBoolPref("network.socket.ip_addr_any.disabled", false); "ok"');
+    this.isReady = true;
+    this.relayRetries = 0;
+    if (!this.relayLost) this.onStatus('ready', 'ready');
+  }
+
+  /**
+   * Loads the release into the frame, starts the engine once this page's main thread is quiet, and
+   * resolves with its window when the chrome is up. Rejects with EngineAborted when Gecko aborts
+   * on the way.
+   */
+  private async startEngine(gen: number, attempt: number, wisp: string, local: typeof import('./local-network.js') | null): Promise<GeckoWindow> {
     this.onStatus('loading Firefox…', 'booting');
     const loaded = new Promise<void>((resolve) => this.frame.addEventListener('load', () => resolve(), { once: true }));
     const relayParam = local ? LOCAL_WISP_URL : wisp;
-    this.frame.src = `${this.firefoxUrl}index.html?home=about:blank&boot=${gen}&wisp=${encodeURIComponent(relayParam)}`;
+    this.frame.src = `${this.firefoxUrl}index.html?home=about:blank&boot=${gen}.${attempt}&wisp=${encodeURIComponent(relayParam)}`;
     await loaded;
     const win = this.frame.contentWindow as GeckoWindow;
     const doc = this.frame.contentDocument!;
+    let abort: (e: EngineAborted) => void = () => {};
+    const aborted = new Promise<never>((_, reject) => (abort = reject));
+    aborted.catch(() => {}); // only awaited through the races below
+    win.addEventListener('error', (e) => {
+      const message = engineAbortMessage(e);
+      if (message) abort(new EngineAborted(message));
+    });
     if (local) this.routeNetwork(win, local, wisp);
     else this.watchRelay(win, gen);
 
@@ -129,23 +169,12 @@ export class FirefoxFrame {
     }, 300_000, 200);
     this.onStatus('starting Firefox…', 'booting');
     await preparePrivateProfile();
+    await quietMainThread();
     start.click();
-    await poll(() => (typeof win.geckoEvalChrome === 'function' ? true : null), 300_000, 250);
-    this.win = win;
+    await Promise.race([poll(() => (typeof win.geckoEvalChrome === 'function' ? true : null), 300_000, 250), aborted]);
     // The chrome window keeps finishing its startup for a moment after the hook appears.
-    await poll(async () => ((await win.geckoEvalChrome!('typeof gBrowser')) === 'object' ? true : null), 60_000, 250);
-    await this.install();
-    await this.evalChrome(PRIVACY_PREFS);
-    // Back or Forward on a page with a beforeunload listener (every Vite dev page) crashes this
-    // build; pages get pagehide listeners instead (no-beforeunload.ts).
-    await this.evalChrome(NO_BEFOREUNLOAD);
-    // Firefox refuses 0.0.0.0 so web pages can't reach services on your machine through it. Here
-    // 0.0.0.0, like localhost, is the box, which pages reach through localhost anyway, and it is the
-    // address dev servers print (http://0.0.0.0:8000), so let it through when there is a box.
-    if (local) await this.evalChrome('Services.prefs.setBoolPref("network.socket.ip_addr_any.disabled", false); "ok"');
-    this.isReady = true;
-    this.relayRetries = 0;
-    if (!this.relayLost) this.onStatus('ready', 'ready');
+    await Promise.race([poll(async () => ((await win.geckoEvalChrome!('typeof gBrowser')) === 'object' ? true : null), 60_000, 250), aborted]);
+    return win;
   }
 
   /**
@@ -320,6 +349,37 @@ const PRIVACY_PREFS = `(() => {
 const LOCAL_WISP_URL = 'wss://local-network.lifo.invalid/wisp/';
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** How many times one boot starts the engine before it gives up on aborts. */
+const ENGINE_STARTS = 3;
+
+/** Gecko aborted while starting (see boot()). */
+export class EngineAborted extends Error {}
+
+/** The abort message when an error event in Firefox's frame is Gecko aborting, else null. */
+export function engineAbortMessage(e: { message?: unknown; error?: unknown }): string | null {
+  const inner = e.error as { message?: unknown } | null | undefined;
+  for (const m of [e.message, inner?.message]) {
+    if (typeof m === 'string' && /Aborted\(/.test(m)) return m.replace(/^Uncaught (RuntimeError: )?/, '');
+  }
+  return null;
+}
+
+/**
+ * Resolves once this page's main thread has kept up with short timers `calmNeeded` times in a row
+ * (true), or after `maxMs` either way (false). Gecko starts its threads from this thread.
+ */
+export async function quietMainThread(maxMs = 15_000, calmNeeded = 5): Promise<boolean> {
+  const end = Date.now() + maxMs;
+  let calm = 0;
+  while (calm < calmNeeded) {
+    if (Date.now() > end) return false;
+    const t = performance.now();
+    await sleep(50);
+    calm = performance.now() - t < 90 ? calm + 1 : 0;
+  }
+  return true;
+}
 
 async function poll<T>(fn: () => T | null | undefined | Promise<T | null | undefined>, timeoutMs: number, everyMs = 100) {
   const end = Date.now() + timeoutMs;
