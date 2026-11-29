@@ -931,7 +931,7 @@ export class Interpreter {
           }
         } else {
           // Check registry
-          const command = await this.config.registry.resolve(name);
+          const command = await this.config.registry.resolve(name, this.config.env);
           if (!command) {
             // To stderr (not the terminal directly) so `2>&1` / `2>/dev/null`
             // apply to it, as in bash.
