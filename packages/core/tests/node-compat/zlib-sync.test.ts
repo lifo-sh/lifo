@@ -77,3 +77,34 @@ describe('zlib classes', () => {
 		expect(inst).toBeInstanceOf(zlib.Inflate as unknown as new () => object);
 	});
 });
+
+// The `compression` middleware (bundled in Next.js, used with Express) wraps each response in
+// createGzip() and calls its flush() after every chunk the server writes.
+describe('zlib streams from the create* functions', () => {
+	it('createGzip() is a Gzip whose flush() emits what it has so far, readable by Node', async () => {
+		const gz = zlib.createGzip();
+		expect(gz).toBeInstanceOf(zlib.Gzip);
+		const out: Uint8Array[] = [];
+		gz.on('data', (d) => void out.push(d as Uint8Array));
+		gz.write('<html><body>first chunk');
+		await new Promise<void>((resolve) => (gz as unknown as { flush(cb: () => void): void }).flush(resolve));
+		const flushed = Buffer.concat(out);
+		// A sync flush ends on a complete block: Node can already inflate the first chunk.
+		expect(hostZlib.gunzipSync(flushed, { finishFlush: hostZlib.constants.Z_SYNC_FLUSH }).toString()).toBe('<html><body>first chunk');
+		const ended = new Promise((r) => gz.on('end', r));
+		gz.end(' and the rest</body></html>');
+		await ended;
+		expect(hostZlib.gunzipSync(Buffer.concat(out)).toString()).toBe('<html><body>first chunk and the rest</body></html>');
+	});
+
+	it('createDeflate() and createDeflateRaw() are the classes too', () => {
+		expect(zlib.createDeflate()).toBeInstanceOf(zlib.Deflate);
+		expect(zlib.createDeflateRaw()).toBeInstanceOf(zlib.DeflateRaw);
+	});
+
+	it('decompressors take flush() and params() too', async () => {
+		const gunzip = zlib.createGunzip() as unknown as { flush(cb: () => void): void; params(l: number, s: number, cb: () => void): void };
+		await new Promise<void>((r) => gunzip.flush(r));
+		await new Promise<void>((r) => gunzip.params(1, 0, r));
+	});
+});

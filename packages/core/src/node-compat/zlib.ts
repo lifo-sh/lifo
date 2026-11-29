@@ -320,16 +320,36 @@ function zlibTransform(format: CompressionFormat, type: 'compress' | 'decompress
     writer.close().catch(() => {});
     pump.then(() => (error ? undefined : cb()));
   };
+  // A zlib stream's own methods. The platform stream has no way to flush early, so its output
+  // simply follows as it comes; flush() reports done, which is what a caller waits on.
+  Object.assign(t, {
+    flush(kind?: unknown, cb?: () => void) {
+      const done = typeof kind === 'function' ? (kind as () => void) : cb;
+      if (done) queueMicrotask(done);
+    },
+    params(_level: number, _strategy: number, cb?: () => void) {
+      if (cb) queueMicrotask(cb);
+    },
+    close(cb?: () => void) {
+      if (cb) t.once('close', cb);
+      t.destroy();
+    },
+  });
   return t;
 }
 
+// Compressors are the zlib classes, as in Node (`createGzip() instanceof Gzip`), so flush() emits
+// what has been compressed so far: the `compression` middleware (Next.js, Express) calls it after
+// every chunk of a response. Decompressors stay on the platform's DecompressionStream, which is
+// fast on big archives (PGlite's extension bundles); nothing waits on flushing one.
+const construct = (C: unknown, opts?: ZlibOptions) => new (C as new (o?: ZlibOptions) => Transform)(opts);
 export const createInflate = (_opts?: unknown) => zlibTransform('deflate', 'decompress');
-export const createDeflate = (_opts?: unknown) => zlibTransform('deflate', 'compress');
-export const createGzip = (_opts?: unknown) => zlibTransform('gzip', 'compress');
+export const createDeflate = (opts?: ZlibOptions) => construct(Deflate, opts);
+export const createGzip = (opts?: ZlibOptions) => construct(Gzip, opts);
 export const createGunzip = (_opts?: unknown) => zlibTransform('gzip', 'decompress');
 export const createUnzip = (_opts?: unknown) => zlibTransform('gzip', 'decompress');
 export const createInflateRaw = (_opts?: unknown) => zlibTransform('deflate-raw', 'decompress');
-export const createDeflateRaw = (_opts?: unknown) => zlibTransform('deflate-raw', 'compress');
+export const createDeflateRaw = (opts?: ZlibOptions) => construct(DeflateRaw, opts);
 
 export const constants = {
   Z_MIN_CHUNK: 64,
