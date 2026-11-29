@@ -13,6 +13,7 @@
     "@lifo-sh/core": "workspace:*",
     "@lifo-sh/ui": "workspace:*",
     "@xterm/xterm": "^5.5.0",
+    "lifo-adapter-next": "workspace:*",
     "lifo-pkg-git": "workspace:*",
     "lifo-pkg-vi": "workspace:*",
     "lifo-pkg-nano": "workspace:*",
