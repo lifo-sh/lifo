@@ -64,7 +64,7 @@
   background: rgba(0, 0, 0, 0.7);
 }
 .lf-dock-item.bouncing .lf-dock-icon {
-  animation: lf-bounce 0.62s cubic-bezier(0.3, 0, 0.7, 1) infinite;
+  animation: lf-bounce 0.62s cubic-bezier(0.3, 0, 0.7, 1) 1;
 }
 @keyframes lf-bounce {
   0%,
