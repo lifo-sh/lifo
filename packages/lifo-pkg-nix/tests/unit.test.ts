@@ -1,5 +1,5 @@
 /** Offline tests: the pieces that don't need the network or the guest. */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { VFS } from '@lifo-sh/core';
 import { toNixBase32, narHashOf, verifySignatures, CACHE_NIXOS_ORG_KEY } from '../src/hash.js';
 import { fingerprint, parseNarInfo } from '../src/narinfo.js';
@@ -7,6 +7,7 @@ import { parseNar, lookupNar, programsOf } from '../src/nar.js';
 import { compareVersions, parseInstallable, shardOf } from '../src/resolve.js';
 import { pnameOf } from '../src/run.js';
 import { BoxFs } from '../src/boxfs.js';
+import { isNode } from '../src/platform.js';
 
 const HELLO_NARINFO = `StorePath: /nix/store/cwn3i5s0ad1p1rn9ydg1wd3ql0rm2lri-hello-2.12.3
 URL: nar/17kql55v9iykk5khgid9vi37gcx896hk36zplyw38cfzblxbmfnz.nar.zst
@@ -147,5 +148,19 @@ describe('BoxFs', () => {
     fs.remove('/home/user/d/link', false);
     fs.remove('/home/user/d', true);
     expect(vfs.exists('/home/user/d')).toBe(false);
+  });
+});
+
+describe('platform', () => {
+  it('Node is Node; workerd, whose process says Node too, is not', () => {
+    expect(isNode()).toBe(true);
+    // What a Lifo Cloud workerd box reports (measured: process.versions.node 22.23.4, no window).
+    vi.stubGlobal('navigator', { userAgent: 'Cloudflare-Workers' });
+    try {
+      expect(isNode()).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(isNode()).toBe(true);
   });
 });
