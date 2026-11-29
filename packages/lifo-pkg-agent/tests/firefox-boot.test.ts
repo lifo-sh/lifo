@@ -66,18 +66,22 @@ describe('rendering at the screen resolution', () => {
 
   it('applyScale: the page reports its size in device pixels and stops pixelating the canvas', () => {
     const appended: { textContent?: string }[] = [];
+    const canvas = { getBoundingClientRect: () => ({ left: 10, top: 20, width: 800, height: 500 }) };
     const doc = {
       documentElement: { clientWidth: 800, clientHeight: 500 },
       createElement: () => ({}),
       head: { append: (el: { textContent?: string }) => appended.push(el) },
+      getElementById: (id: string) => (id === 'screen' ? canvas : null),
     } as unknown as Document;
-    const win = {} as Window;
+    const win = { DOMRect: class { constructor(public left: number, public top: number, public width: number, public height: number) {} } } as unknown as Window;
     applyScale(win, doc, 2);
+    // The release's pointer mapping (canvas pixels / box size) comes out at 1: positions stay in CSS pixels.
+    expect(canvas.getBoundingClientRect()).toMatchObject({ left: 10, top: 20, width: 1600, height: 1000 });
     expect([win.innerWidth, win.innerHeight]).toEqual([1600, 1000]);
     (doc.documentElement as { clientWidth: number }).clientWidth = 640; // the frame resized
     expect(win.innerWidth).toBe(1280);
     expect(appended[0].textContent).toContain('image-rendering: auto');
-    expect(appended[0].textContent).toContain('width: 100vw !important');
+    expect(appended[0].textContent).toContain('[data-libxul-glwrap], #popup-overlay { width: 100vw !important');
   });
 
   it('applyScale(…, 1) leaves the page alone', () => {

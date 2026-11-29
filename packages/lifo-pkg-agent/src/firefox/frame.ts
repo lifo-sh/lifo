@@ -381,9 +381,23 @@ export function applyScale(win: Window, doc: Document, scale: number): void {
     Object.defineProperty(win, prop, { configurable: true, get: () => Math.round(cssSize() * scale) });
   }
   const style = doc.createElement('style');
-  // The release also sets the canvas's CSS size to its pixel size; keep it filling the page.
-  style.textContent = '#screen { width: 100vw !important; height: 100vh !important; image-rendering: auto !important; }';
+  // The release also sets the canvas's CSS size (and in GPU mode its wrapper's and the popup
+  // overlay's) to its pixel size; keep them filling the page.
+  style.textContent =
+    '#screen, [data-libxul-glwrap], #popup-overlay { width: 100vw !important; height: 100vh !important; }' +
+    ' #screen { image-rendering: auto !important; }';
   doc.head.append(style);
+  // Gecko takes pointer positions in CSS pixels, while the release maps them to canvas pixels (its
+  // box size over its pixel size, which was 1 before). The canvas reports its box at pixel size to
+  // that mapping, so clicks, hovers and the wheel land where they're aimed.
+  const canvas = doc.getElementById('screen');
+  if (canvas) {
+    const box = canvas.getBoundingClientRect.bind(canvas);
+    canvas.getBoundingClientRect = () => {
+      const r = box();
+      return new (win as Window & typeof globalThis).DOMRect(r.left, r.top, r.width * scale, r.height * scale);
+    };
+  }
 }
 
 /** How many times one boot starts the engine before it gives up on aborts. */
