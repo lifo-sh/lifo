@@ -1,5 +1,7 @@
 // Serve this page with Vite and run it in headless Chromium: node tests/browser/run.mjs
 // Twice in one browser profile: the second visit reads NARs from the Cache API.
+// QUERY='?wisp=ws://localhost:5173/wisp-local/' adds HTTPS through a Wisp relay (the playground's
+// dev server has one); QUERY='?only=hello' runs one case.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +20,7 @@ try {
     page.on('pageerror', (e) => console.log('pageerror:', e.message));
     page.on('console', (m) => m.type() === 'error' && console.log('console.error:', m.text().slice(0, 300)));
     const t0 = Date.now();
-    await page.goto(`http://localhost:${port}/`);
+    await page.goto(`http://localhost:${port}/${process.env.QUERY ?? ''}`);
     await page.waitForFunction(() => (window).__nixResults, null, { timeout: 300_000 });
     const results = await page.evaluate(() => (window).__nixResults);
     console.log(`== ${visit}: ${Date.now() - t0} ms from page load\n${results.map((r) => JSON.stringify(r)).join('\n')}`);

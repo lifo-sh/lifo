@@ -29,7 +29,7 @@ import {
   type BoxAuth,
   type Kernel,
 } from '@lifo-sh/core';
-import type { ITerminal } from '@lifo-sh/core';
+import type { CommandContext, ITerminal } from '@lifo-sh/core';
 import gitCommand from 'lifo-pkg-git';
 import ffmpegCommand from 'lifo-pkg-ffmpeg';
 import fastfetchCommand from 'lifo-pkg-fastfetch';
@@ -40,7 +40,7 @@ import calCommand from 'lifo-pkg-cal';
 import bcCommand from 'lifo-pkg-bc';
 import manCommand from 'lifo-pkg-man';
 import { registerAgentCommands } from './agent';
-import { SITE_ORIGIN, askSite } from './site';
+import { SITE_ORIGIN, askSite, relayUrl } from './site';
 import orchdCommand from 'orchd/lifo';
 
 /**
@@ -149,9 +149,17 @@ export async function bootShell(
     registry.register(name, async (ctx) => (await import('lifo-pkg-python')).pip(ctx));
   }
   // Nix (lifo-pkg-nix): real nixpkgs binaries in a Linux guest on WebAssembly. Loaded the first
-  // time someone types `nix`; the kernel (about 12 MB) and the packages download only then.
-  registry.register('nix', async (ctx) => (await import('lifo-pkg-nix')).default(ctx));
-  registry.register('nix-shell', async (ctx) => (await import('lifo-pkg-nix')).nixShell(ctx));
+  // time someone types `nix`; the kernel (about 12 MB) and the packages download only then. The
+  // guest reaches the internet through the page's relay when there is one.
+  const withRelay = async (ctx: CommandContext) => {
+    if (!ctx.env.LIFO_NIX_WISP) {
+      const url = await relayUrl();
+      if (url) ctx.env = { ...ctx.env, LIFO_NIX_WISP: url };
+    }
+    return ctx;
+  };
+  registry.register('nix', async (ctx) => (await import('lifo-pkg-nix')).default(await withRelay(ctx)));
+  registry.register('nix-shell', async (ctx) => (await import('lifo-pkg-nix')).nixShell(await withRelay(ctx)));
   if (opts.pkgs?.includes('ffmpeg')) registry.register('ffmpeg', ffmpegCommand);
   if (opts.pkgs?.includes('orchd')) registry.register('orchd', orchdCommand);
   if (opts.pkgs?.includes('agent')) registerAgentCommands(registry);

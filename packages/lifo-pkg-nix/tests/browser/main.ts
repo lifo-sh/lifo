@@ -17,6 +17,12 @@ const CASES: Array<[string, string[]]> = [
   ['write', ['shell', 'nixpkgs#jq', '-c', 'sh', '-c', 'jq -r .name data.json > out.txt']],
 ];
 
+// ?wisp=<relay>: the guest gets a network through that Wisp relay, and HTTPS is tried.
+const wisp = new URLSearchParams(location.search).get('wisp');
+if (wisp) CASES.push(['curl https via wisp', ['shell', 'nixpkgs#curl', '-c', 'curl', '-sS', '-o', '/dev/null', '-w', '%{http_code}', 'https://example.com/']]);
+const only = new URLSearchParams(location.search).get('only');
+if (only) CASES.splice(0, CASES.length, ...CASES.filter(([n]) => n.includes(only)));
+
 const results: unknown[] = [];
 const log = document.getElementById('log')!;
 log.textContent = '';
@@ -27,7 +33,7 @@ for (const [name, args] of CASES) {
     args,
     cwd: '/home/user/proj',
     vfs,
-    env: { HOME: '/home/user', USER: 'user', LIFO_NIX_TIMING: '1' },
+    env: { HOME: '/home/user', USER: 'user', LIFO_NIX_TIMING: '1', ...(wisp ? { LIFO_NIX_WISP: wisp } : {}) },
     stdout: { write: (s: string) => (out += s) },
     stderr: { write: (s: string) => (err += s) },
     signal: new AbortController().signal,
