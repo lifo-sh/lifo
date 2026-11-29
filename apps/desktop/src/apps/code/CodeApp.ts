@@ -77,6 +77,19 @@ class CodeInstance implements AppInstance {
     const status = h('div', { class: 'lf-statusbar lf-code-status' });
     container.append(h('div', { class: 'lf-code' }, side, h('div', { class: 'lf-code-main' }, tabs, h('div', { class: 'lf-code-stage' }, host, empty), status)));
     this.els = { tree, rootName, tabs, host, empty, status };
+    // ⌘S or Ctrl+S anywhere in the window saves (caught before Monaco, whose own keybinding
+    // depends on its focus context and missed it after Escape closed a suggestion).
+    container.addEventListener(
+      'keydown',
+      (e) => {
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 's') {
+          e.preventDefault();
+          e.stopPropagation();
+          void (e.shiftKey ? this.saveAll() : this.save());
+        }
+      },
+      true,
+    );
     tree.addEventListener('contextmenu', (e) => {
       if ((e.target as HTMLElement).closest('[data-path]')) return;
       e.preventDefault();
@@ -119,7 +132,6 @@ class CodeInstance implements AppInstance {
       scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
       fixedOverflowWidgets: true,
     });
-    this.editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void this.save());
     this.editor.onDidChangeModelContent(() => this.refreshDirty());
     this.editor.onDidChangeCursorPosition(() => this.renderStatus());
     this.offTheme = this.ctx.settings.onChange(() => monaco.editor.setTheme(monacoTheme(this.ctx.settings.theme())));
