@@ -114,6 +114,8 @@ export const APP_ICONS = {
   examples: tile(['#ffb347', '#ff5e62'], `
     <rect x="14" y="16" width="16" height="14" rx="3" fill="#fff"/><rect x="34" y="16" width="16" height="14" rx="3" fill="#fff" fill-opacity=".85"/>
     <rect x="14" y="34" width="16" height="14" rx="3" fill="#fff" fill-opacity=".85"/><rect x="34" y="34" width="16" height="14" rx="3" fill="#fff"/>`),
+  code: tile(['#4f8cff', '#1d3fb8'], `
+    <path d="M24 22l-9 10 9 10M40 22l9 10-9 10" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`),
   panel: tile(['#7b8798', '#3b4556'], `
     <rect x="13" y="15" width="38" height="34" rx="4" fill="#fff" fill-opacity=".96"/>
     <path d="M13 23h38" stroke="#3b4556" stroke-opacity=".3" stroke-width="1.6"/>
@@ -186,6 +188,13 @@ const FILE_COLORS: Record<string, string> = {
   sh: '#10b981', png: '#ec4899', jpg: '#ec4899', jpeg: '#ec4899', gif: '#ec4899', svg: '#f43f5e',
   gz: '#78716c', tar: '#78716c', zip: '#78716c', lock: '#78716c',
 };
+
+/** A file type's colour (the label on its icon), for small dots in lists. */
+export function fileGlyphColor(name: string): string {
+  const base = name.split('/').pop() ?? name;
+  const ext = base.includes('.') ? base.split('.').pop()!.toLowerCase() : '';
+  return FILE_COLORS[ext] ?? '#9ca3af';
+}
 
 export function fileIcon(name: string): string {
   const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';

@@ -964,3 +964,232 @@
   color: var(--text-2);
 }
 
+/* Code */
+.lf-code {
+  height: 100%;
+  display: flex;
+  background: var(--content-bg);
+}
+.lf-code-side {
+  width: 230px;
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 8px;
+}
+.lf-code-side .lf-sidebar-spacer {
+  flex: none;
+  height: 40px;
+}
+.lf-code-side-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px 6px 14px;
+}
+.lf-code-side-head .lf-tb-btn {
+  width: 24px;
+  height: 22px;
+}
+.lf-code-side-head .lf-tb-btn .lf-glyph {
+  width: 14px;
+  height: 14px;
+}
+.lf-code-root {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lf-code-tree {
+  flex: 1;
+  overflow: auto;
+  padding: 0 6px;
+  font-size: 12.5px;
+}
+.lf-code-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding-right: 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+  color: var(--text);
+}
+.lf-code-row:hover {
+  background: var(--hover);
+}
+.lf-code-row.active {
+  background: var(--selection-inactive);
+}
+.lf-win.focused .lf-code-row.active {
+  background: var(--accent-soft);
+}
+.lf-code-row.dim {
+  color: var(--text-2);
+}
+.lf-code-chev {
+  flex: none;
+  width: 12px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-3);
+  transition: transform 120ms ease;
+}
+.lf-code-chev.open {
+  transform: rotate(90deg);
+}
+.lf-code-folder {
+  width: 15px;
+  height: 15px;
+  color: #6aa7ff;
+}
+.lf-code-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 3.5px;
+  border-radius: 2.5px;
+}
+.lf-code-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lf-code-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lf-code-tabs {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 0 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--win-bg);
+  border-bottom: 0.5px solid var(--border);
+  scrollbar-width: none;
+}
+.lf-code-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 31px;
+  max-width: 200px;
+  padding: 0 6px 0 8px;
+  border-radius: 7px 7px 0 0;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.lf-code-tab:hover {
+  background: var(--hover);
+}
+.lf-code-tab.active {
+  background: var(--content-bg);
+  color: var(--text);
+  box-shadow: 0 -0.5px 0 var(--border), 0.5px 0 0 var(--border), -0.5px 0 0 var(--border);
+}
+.lf-code-tab .lf-code-dot {
+  margin: 0 2px 0 0;
+}
+.lf-code-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lf-code-tab-close {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 15px;
+  line-height: 1;
+  padding: 0;
+}
+.lf-code-tab-close:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+/* An edited tab shows a dot where its close button is, until you hover it. */
+.lf-code-tab.dirty .lf-code-tab-close {
+  font-size: 0;
+}
+.lf-code-tab.dirty .lf-code-tab-close::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-2);
+}
+.lf-code-tab.dirty .lf-code-tab-close:hover {
+  font-size: 15px;
+}
+.lf-code-tab.dirty .lf-code-tab-close:hover::after {
+  display: none;
+}
+.lf-code-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.lf-code-editor,
+.lf-code-empty {
+  position: absolute;
+  inset: 0;
+  display: none;
+}
+.lf-code-editor.visible {
+  display: block;
+}
+.lf-code-empty.visible {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--text-2);
+  text-align: center;
+  padding: 20px;
+}
+.lf-code-empty p {
+  margin: 4px 0;
+}
+.lf-code-empty code {
+  font-family: var(--mono);
+}
+.lf-code-empty-icon {
+  width: 72px;
+  height: 72px;
+  margin-bottom: 8px;
+  opacity: 0.9;
+}
+.lf-code-empty-icon svg {
+  width: 100%;
+  height: 100%;
+}
+.lf-code-status {
+  gap: 16px;
+}
+.lf-code-status-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+

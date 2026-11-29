@@ -66,6 +66,9 @@ importers:
       lifo-pkg-vi:
         specifier: workspace:*
         version: link:../../packages/lifo-pkg-vi
+      monaco-editor:
+        specifier: ^0.55.1
+        version: 0.55.1
     devDependencies:
       typescript:
         specifier: ^5.7.0
