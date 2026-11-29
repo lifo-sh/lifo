@@ -59,7 +59,12 @@ const DISTRO_OWNED = new Set(['bin', 'boot', 'dev', 'etc', 'lib', 'lib32', 'lib6
 /** Where browsers read the images (any copy of unkernel's release directory, with CORS and Range). */
 export const DEFAULT_IMAGE_BASE = `https://mirror.unkernel.dev/github/pithings/unkernel/releases/download/v${UNKERNEL_VERSION}/`;
 
-const DEFAULT_LAYER_GIB = 8;
+/**
+ * The layer's size: unkernel's template is 4 GiB (ext4, sparse). Growing it costs a one-time
+ * write of the new block groups' inode tables (about 64 MiB for 8 GiB), so it stays at the
+ * template's size unless LIFO_LINUX_DISK_GIB asks for more.
+ */
+const DEFAULT_LAYER_GIB = 4;
 const MiB = 1024 * 1024;
 const fmtMiB = (n: number) => `${(n / MiB).toFixed(1)} MiB`;
 
@@ -331,6 +336,8 @@ export interface Attached {
   notice?: string;
   /** How long the attach took, by step. */
   marks: string[];
+  /** What the guest read from the image and wrote to the layer so far. */
+  io(): string;
   detach(): Promise<void>;
 }
 
@@ -439,8 +446,10 @@ async function doAttach(booting: Promise<Guest>, spec: DistroSpec, env: Env, say
   const t1 = Date.now();
   try {
     const opts = { requestTimeout: 0, timeout: 120_000 };
-    mounts.push(await guest.kernel.mount(`/lifo/disk/${spec.name}-image`, new DiskFs('image', image.dev, true), { ...opts, readOnly: true }));
-    if (layer.dev) mounts.push(await guest.kernel.mount(`/lifo/disk/${spec.name}-layer`, new DiskFs('layer', layer.dev, false), opts));
+    const imageFs = new DiskFs('image', image.dev, true);
+    const layerFs = layer.dev ? new DiskFs('layer', layer.dev, false) : null;
+    mounts.push(await guest.kernel.mount(`/lifo/disk/${spec.name}-image`, imageFs, { ...opts, readOnly: true }));
+    if (layerFs) mounts.push(await guest.kernel.mount(`/lifo/disk/${spec.name}-layer`, layerFs, opts));
     const r = await guest.kernel.exec('/bin/sh', ['-c', ATTACH, 'sh', spec.name, layer.dev ? '1' : '0', guest.net ? '1' : '0', GUEST_DNS]);
     if (r.exitCode !== 0) throw new Error(`attaching ${spec.name} failed: ${(r.stderr || r.stdout).trim()}`);
     marks.push(`attach ${Date.now() - t1} ms`);
@@ -468,6 +477,11 @@ async function doAttach(booting: Promise<Guest>, spec: DistroSpec, env: Env, say
       imageId: r.stdout.trim(),
       notice: layer.notice,
       marks,
+      io: () => {
+        const i = imageFs.stats;
+        const l = layerFs?.stats;
+        return `image ${fmtMiB(i.readBytes)} read in ${i.reads} requests` + (l ? `; layer ${fmtMiB(l.readBytes)} read, ${fmtMiB(l.writeBytes)} written in ${l.writes} requests, ${l.flushes} flushes` : '');
+      },
       detach,
     };
   } catch (e) {
@@ -528,6 +542,7 @@ export async function describe(spec: DistroSpec, env: Env): Promise<string> {
     const df = await a.guest.kernel.exec('/bin/sh', ['-c', `df -k /lifo/distro/${spec.name}/layer | tail -n1`]);
     const [, , used] = df.stdout.trim().split(/\s+/);
     if (used) lines.push(`  used:  ${fmtMiB(Number(used) * 1024)} in the layer`);
+    lines.push(`  io:    ${a.io()} (this session)`);
     lines.push('  attached to this thread\'s guest');
   } else {
     lines.push(`${spec.name}: ${spec.title} (not attached yet: the first command attaches it)`);
