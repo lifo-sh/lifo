@@ -983,7 +983,7 @@ describe('http.createServer via node command', () => {
       server.listen(5000, () => {
         http.get('http://localhost:5000/', (res) => {
           res.on('data', (data) => {
-            console.log(data);
+            console.log(data.toString()); // a Buffer, as in Node
             server.close();
           });
         });
@@ -1033,7 +1033,7 @@ describe('http.createServer via node command', () => {
       server.listen(5101, () => {
         http.get('http://localhost:5101/', (res) => {
           res.on('data', (data) => {
-            console.log(data);
+            console.log(data.toString()); // a Buffer, as in Node
             server.close();
           });
         });

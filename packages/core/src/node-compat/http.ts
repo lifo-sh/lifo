@@ -110,8 +110,19 @@ class IncomingMessage extends EventEmitter {
     this.connection = socketStub;
   }
 
-  setEncoding(_enc: string): this {
+  private _encoding: string | null = null;
+
+  /** As in Node: 'data' then carries strings in this encoding instead of Buffers. */
+  setEncoding(enc?: string): this {
+    this._encoding = enc || 'utf8';
     return this;
+  }
+
+  /** Hands a response body to 'data' listeners: a Buffer, as in Node, or a string after setEncoding(). */
+  _deliver(bytes: Uint8Array): void {
+    if (!bytes.length) return;
+    const buf = Buffer.from(bytes);
+    this.emit('data', this._encoding ? buf.toString(this._encoding as BufferEncoding) : buf);
   }
 
   // Stream-like methods that middleware may call
@@ -316,8 +327,9 @@ class ClientRequest extends EventEmitter {
         const msg = new IncomingMessage(res.statusCode, 'OK', res.headers);
         this.emit('response', msg);
 
+        // The bytes, not the text view: a binary or gzip body doesn't survive a UTF-8 round trip.
         queueMicrotask(() => {
-          msg.emit('data', res.body);
+          msg._deliver(res.bodyBytes);
           msg.emit('end');
         });
         return;
@@ -354,8 +366,7 @@ class ClientRequest extends EventEmitter {
 
       // Deliver bytes (Buffer), not text — binary downloads (tarballs, wasm)
       // are corrupted by a UTF-8 round-trip.
-      const buf = Buffer.from(new Uint8Array(await resp.arrayBuffer()));
-      msg.emit('data', buf);
+      msg._deliver(new Uint8Array(await resp.arrayBuffer()));
       msg.emit('end');
     } catch (e) {
       // Defer on a MACROTASK (like Node's async error delivery). Emitting
@@ -378,6 +389,8 @@ class ServerResponse extends EventEmitter {
   statusCode = 200;
   statusMessage = 'OK';
   headersSent = false;
+  /** Node's sent head (a string once writeHead has run), null before. */
+  _header: string | null = null;
   finished = false;
   destroyed = false;
   writableEnded = false;
@@ -433,6 +446,8 @@ class ServerResponse extends EventEmitter {
       for (const [k, v] of headerEntries(h)) this._headers[k.toLowerCase()] = v;
     }
     this.headersSent = true;
+    // Node's record of the sent head; middleware (compression, finalhandler) checks it.
+    this._header = `HTTP/1.1 ${this.statusCode} ${this.statusMessage || ''}\r\n`;
     return this;
   }
 
@@ -480,7 +495,13 @@ class ServerResponse extends EventEmitter {
     return this;
   }
 
+  /**
+   * Sends the head now, through writeHead as in Node, so code hooked on writeHead (the
+   * `compression` middleware adds Content-Encoding and Vary there) runs while headers can still
+   * be set. Next.js flushes before its first chunk and ignores setHeader once headersSent is true.
+   */
   flushHeaders(): void {
+    if (!this.headersSent) this._implicitHeader();
     this.headersSent = true;
   }
 
