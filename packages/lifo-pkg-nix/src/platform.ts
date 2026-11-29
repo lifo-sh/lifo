@@ -11,9 +11,14 @@ export function isTty(ctx: CommandContext): boolean {
   return !!ctx.setRawMode && !!s && typeof s.feed === 'function' && s.closed === false;
 }
 
+/**
+ * Node (or Bun): a process with worker threads, host sockets and a disk. workerd (Lifo Cloud's
+ * workerd boxes, Cloudflare Workers) also has a `process` with versions.node, but none of those,
+ * so it takes the browser's paths.
+ */
 export function isNode(): boolean {
-  const p = (globalThis as { process?: { versions?: { node?: string } } }).process;
-  return typeof (globalThis as { window?: unknown }).window === 'undefined' && !!p?.versions?.node;
+  const g = globalThis as { process?: { versions?: { node?: string } }; window?: unknown; navigator?: { userAgent?: string } };
+  return typeof g.window === 'undefined' && !!g.process?.versions?.node && g.navigator?.userAgent !== 'Cloudflare-Workers';
 }
 
 /**
