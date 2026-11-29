@@ -49,6 +49,12 @@ export interface FirefoxFrameOptions {
    */
   box?: BoxSource;
   onStatus?: (text: string, state: FirefoxStatus) => void;
+  /**
+   * Device pixels per CSS pixel Firefox renders at. Default: this page's devicePixelRatio, at most
+   * 2 (Gecko paints in software here, and the work grows with the pixel count). 1 renders at CSS
+   * resolution, as the release does on its own.
+   */
+  scale?: number;
 }
 
 /** True when this page can run Firefox (SharedArrayBuffer, i.e. cross-origin isolated). */
@@ -109,13 +115,14 @@ export class FirefoxFrame {
     const wisp = await this.opts.wispUrl();
     if (!wisp) throw new Error(this.opts.noRelayMessage ?? 'no network relay for Firefox');
     const local = this.opts.box ? await import('./local-network.js') : null;
+    const scale = frameScale(this.opts.scale);
     // This build of Gecko aborts while starting its threads when this page's main thread is busy
     // then (a build or a dev server running in the box): a new thread reads its stack size before
     // it is set ("stackHigh must be higher then stackLow"). So the engine starts once the page is
     // quiet, and when it aborts anyway it starts again in a fresh frame.
     for (let attempt = 1; ; attempt++) {
       try {
-        this.win = await this.startEngine(gen, attempt, wisp, local);
+        this.win = await this.startEngine(gen, attempt, wisp, local, scale);
         break;
       } catch (e) {
         if (!(e instanceof EngineAborted) || attempt >= ENGINE_STARTS || gen !== this.generation) throw e;
@@ -124,6 +131,8 @@ export class FirefoxFrame {
     }
     await this.install();
     await this.evalChrome(PRIVACY_PREFS);
+    // Pages keep their CSS layout at the device-pixel size the frame reports (applyScale).
+    if (scale !== 1) await this.evalChrome(`Services.prefs.setStringPref("layout.css.devPixelsPerPx", "${scale}"); "ok"`);
     // Back or Forward on a page with a beforeunload listener (every Vite dev page) crashes this
     // build; pages get pagehide listeners instead (no-beforeunload.ts).
     await this.evalChrome(NO_BEFOREUNLOAD);
@@ -141,7 +150,7 @@ export class FirefoxFrame {
    * resolves with its window when the chrome is up. Rejects with EngineAborted when Gecko aborts
    * on the way.
    */
-  private async startEngine(gen: number, attempt: number, wisp: string, local: typeof import('./local-network.js') | null): Promise<GeckoWindow> {
+  private async startEngine(gen: number, attempt: number, wisp: string, local: typeof import('./local-network.js') | null, scale: number): Promise<GeckoWindow> {
     this.onStatus('loading Firefox…', 'booting');
     const loaded = new Promise<void>((resolve) => this.frame.addEventListener('load', () => resolve(), { once: true }));
     const relayParam = local ? LOCAL_WISP_URL : wisp;
@@ -149,6 +158,7 @@ export class FirefoxFrame {
     await loaded;
     const win = this.frame.contentWindow as GeckoWindow;
     const doc = this.frame.contentDocument!;
+    applyScale(win, doc, scale);
     let abort: (e: EngineAborted) => void = () => {};
     const aborted = new Promise<never>((_, reject) => (abort = reject));
     aborted.catch(() => {}); // only awaited through the races below
@@ -349,6 +359,31 @@ const PRIVACY_PREFS = `(() => {
 const LOCAL_WISP_URL = 'wss://local-network.lifo.invalid/wisp/';
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Device pixels per CSS pixel to render at: `scale`, else the page's devicePixelRatio, at most 2. */
+export function frameScale(scale?: number, devicePixelRatio = typeof window !== 'undefined' ? window.devicePixelRatio : 1): number {
+  const s = scale ?? Math.min(2, devicePixelRatio || 1);
+  return Number.isFinite(s) && s > 0 ? Math.round(s * 100) / 100 : 1;
+}
+
+/**
+ * Render at the screen's resolution. The release sizes Gecko to its page's innerWidth and
+ * innerHeight, in CSS pixels, and stretches that canvas over the page with image-rendering:
+ * pixelated, which is blocky on a HiDPI screen. Its page reports the size in device pixels
+ * instead, so the canvas gets one pixel per screen pixel (its input already maps clicks by the
+ * canvas's size over its box), and boot() tells Gecko the ratio so pages keep their layout.
+ */
+export function applyScale(win: Window, doc: Document, scale: number): void {
+  if (scale === 1) return;
+  const root = doc.documentElement;
+  const sizes: [string, () => number][] = [['innerWidth', () => root.clientWidth], ['innerHeight', () => root.clientHeight]];
+  for (const [prop, cssSize] of sizes) {
+    Object.defineProperty(win, prop, { configurable: true, get: () => Math.round(cssSize() * scale) });
+  }
+  const style = doc.createElement('style');
+  style.textContent = '#screen { image-rendering: auto !important; }';
+  doc.head.append(style);
+}
 
 /** How many times one boot starts the engine before it gives up on aborts. */
 const ENGINE_STARTS = 3;
