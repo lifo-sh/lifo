@@ -28,7 +28,53 @@ Every program reads and writes the box's files: `/home`, `/tmp` and the box's ot
 folders are bound into the distro at the same paths, and each command starts in the box's
 working directory. So `sqlite3` above leaves `shop.db` in the box for the next command, or the
 file explorer, to see. Try them in the playground's
-[Linux packages](/playground?example=linux) example.
+[Alpine](/playground?example=alpine), [Debian](/playground?example=debian) and [Nix](/playground?example=nix) examples.
+
+## How it fits together
+
+```text diagram=linux-packages
+ Your agent or app (a page, a Node.js API route, a CLI)
+     |  box.commands.run('python3 report.py')        ^  stdout, stderr, exit code
+     v                                               |
+ +- Lifo box: TypeScript, about 0.3 MB, everywhere JavaScript runs --------+
+ |  shell, files, processes, ports                                           |
+ |  Node.js: JavaScript and TypeScript, npm   |   Python (Pyodide)           |
+ +---------------------------------------------------------------------------+
+     |  apk, apt, nix: only when typed               ^  output; files written land in the box
+     v                                               |
+ +- Linux guest (unkernel, WebAssembly) -+   or   +- The host's own Linux --------+
+ |  Alpine, Debian, nixpkgs programs     |        |  Nix or Debian, natively      |
+ |  the box's files at the same paths    |        |  (a Docker container)         |
+ |  browser tab, Node.js 24+             |        |                               |
+ +---------------------------------------+        +-------------------------------+
+```
+
+There are two layers, and most work never leaves the first.
+
+**The box is always there.** It's Lifo itself: a shell, a filesystem, processes and ports, a
+Node.js runtime for JavaScript and TypeScript, and Python through Pyodide, all written in
+TypeScript and about 0.3 MB. It runs wherever JavaScript runs, and starts in milliseconds.
+
+**The Linux guest is there when you ask for it.** Typing `apk`, `apt`, `alpine`, `debian` or `nix`
+starts a real Linux kernel compiled to WebAssembly next to the box, with the box's files mounted
+at the same paths, and runs real Alpine, Debian or nixpkgs programs in it. On a Linux host that
+has Nix, or is Debian, those commands run natively instead, with nothing emulated.
+
+## Why it's built this way
+
+An agent's tools should cost what they're worth. Most of what an agent does is JavaScript and
+Python: run a script, transform a file, call an API, test a function. In a Node.js API route,
+an agent can create a box and do all of that with nothing else installed: no VM, no container,
+no sandbox service to call, a few milliseconds to start, and as many boxes as the process has
+memory for. That's the first layer, and it's why the box itself has no kernel.
+
+Some work needs a real Linux: a development environment with its own toolchain, a compiler, a
+database server, ffmpeg, an ELF binary that only ships for Linux, or any of the tens of thousands
+of packages in Alpine, Debian and nixpkgs. Putting a kernel in every box would make every box pay
+for that (megabytes to download, a boot before the first command) and would rule out the places
+where only JavaScript runs. So the kernel is a tool the box calls, not what the box is made of:
+it costs nothing until a command needs it, it shares the box's files so the two layers work on the
+same project, and where a native Linux is at hand, it isn't used at all.
 
 ## The commands
 
@@ -94,8 +140,8 @@ for its session and a note saying so. `alpine --reset` deletes the layer.
 | --- | --- | --- |
 | Browsers with JSPI: Chrome and Edge 137+, Firefox 153+, Safari 27+ | The WebAssembly guest | The kernel (about 12 MB) loads from jsDelivr on first use. `apk` and `apt` reach the internet only through a [Wisp](https://github.com/MercuryWorkshop/wisp-protocol) relay (`LIFO_NIX_WISP`); lifo.sh's playground passes its own. |
 | Node.js 24+ | The WebAssembly guest, in a worker thread | The guest uses the host's sockets. |
-| Linux that is Debian (Lifo Cloud's container boxes) | `debian`, `apt` and `apt-get` run the host's own programs natively | Debian 12 in that image, not 13, at native speed. They work in the box's working directory (copied in and back, or in place when the host maps it). `alpine` uses the WebAssembly guest, as in Node.js. |
-| Edge isolates (Cloudflare Workers, Vercel Edge) | Not supported | No run-time WebAssembly compilation and 128 MB of memory. |
+| Linux that is Debian, such as a `node:24-bookworm-slim` Docker container | `debian`, `apt` and `apt-get` run the host's own programs natively | Debian 12 in that image, not 13, at native speed. They work in the box's working directory (copied in and back, or in place when the host maps it). `alpine` uses the WebAssembly guest, as in Node.js. Lifo Cloud's container boxes run a real shell rather than a Lifo box, so this doesn't apply there. |
+| Cloudflare Workers, Vercel Edge | No | Cloudflare gives an isolate 128 MB and only instantiates precompiled WebAssembly, while the guest compiles code as it runs; Vercel Edge doesn't allow compiling WebAssembly at run time at all. Run these commands from Node.js or a container. |
 
 ## Downloads and times
 
