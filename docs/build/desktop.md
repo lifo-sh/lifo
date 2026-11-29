@@ -77,10 +77,17 @@ first time Code opens; there are no language services, so no IntelliSense or typ
 ## Activity Monitor
 
 Activity Monitor opens on **Apps**: every running app with its windows, frontmost first, each
-with its title, id (`w3`), state and size, and **Show** and **Close** buttons (Quit on the app's
-row closes all its windows). It follows the desktop's window events, so a window shows up as
-soon as it opens. **Processes**, **Servers** and **Memory** are the box's side.
+with its title, id (`w3`), state and size. It follows the desktop's window events, so a window
+shows up as soon as it opens. **Processes**, **Servers** and **Memory** are the box's side, and
 `desktop open activity processes` opens a view directly.
+
+As on a Mac, the toolbar's **Stop** (the octagon) and **Inspect** (the ⓘ) act on the selected row:
+Stop quits an app, closes a window or ends a process, after asking (Quit, or Force Quit, which
+skips an app's "save changes?"), and Inspect shows its details (an app's package, bundle, file
+types, URL schemes and commands; a process's command, folder and parent). Click a row to select
+it, or use the arrow keys; double-click or Enter brings an app or window to the front, inspects a
+process, or opens a server in Browser; right-click for Show, Quit, Force Quit and Inspect; Delete
+stops, ⌘I inspects.
 
 ## Selecting icons
 
@@ -359,105 +366,16 @@ preview), `desktop.windows.create({ title, html })` opens one directly.
 
 ## Build a desktop app
 
-Every app on the desktop is a package, the built-in ones included: a `package.json` whose
-`lifo.app` field is the app's manifest, an icon file and an ES module. It's the same
-`package.json` `lifo` field Lifo packages use for terminal commands (`lifo.commands`), so an
-app can add commands too, and it installs with the box's own npm.
+Every app on the desktop is a package, the system apps included: a `package.json` whose
+`lifo.app` field is the app's manifest, an icon and one ES module. Install one with
+`desktop install <npm-package|folder>` (or `desktop.apps.install()`) and remove it with
+`desktop uninstall <app>`; it lives in the box as `/Applications/<Name>.app`, next to links to
+the system apps in `/System/Applications`, and Finder, the Dock and Spotlight show it at once.
 
-```text
-lifo-app-clock/
-  package.json    the manifest (lifo.app) and commands (lifo.commands)
-  icon.svg        or .png / .webp, on the 64x64 icon grid
-  app.js          the entry: one ES module (bundle it if it has imports of its own)
-  clock.js        a command, run by the Lifo runtime like any Lifo package's
-```
-
-```json
-{
-  "name": "lifo-app-clock",
-  "version": "0.1.0",
-  "type": "module",
-  "lifo": {
-    "app": {
-      "id": "clock",
-      "name": "Clock",
-      "icon": "icon.svg",
-      "entry": "app.js",
-      "window": { "width": 300, "height": 340, "minWidth": 220, "minHeight": 260, "chrome": "standard", "singleton": true },
-      "opens": { "extensions": [".clock"], "schemes": ["clock"] },
-      "launchAtStartup": false,
-      "dock": true
-    },
-    "commands": { "clock": "clock.js" }
-  }
-}
-```
-
-| `lifo.app` | |
-|---|---|
-| `id` | lowercase letters, digits, `-` and `_`, starting with a letter; not a built-in app's |
-| `name` | in the Dock, the menu bar, Spotlight and `/Applications/<name>.app` |
-| `icon` | an `.svg`, `.png` or `.webp` in the package. SVGs show as they are (draw on the macOS grid: an 824/1024 tile, like `apps/desktop/src/apps/*/icon.svg`); raster icons get the tiles' shadow. |
-| `entry` | the ES module that draws the app (below) |
-| `window` | `width`, `height`, `minWidth`, `minHeight`, `chrome` (`standard` draws a title bar; `unified` means the app draws its toolbar, marked `data-drag`), `singleton` (one window; opening again focuses it) |
-| `opens` | `extensions` it opens from Finder and `desktop open file`, `schemes` it opens as URLs (`desktop open clock://alarm/7` launches it with that URL) |
-| `launchAtStartup` | open when the desktop starts (a login item people can turn off) |
-| `dock` | pin to the Dock when installed |
-| `hidden` | not in the Dock, Spotlight or `/Applications` |
-
-The entry exports `mount` or, for the full app API, `createInstance`:
-
-```js
-// app.js: draw into the window; return a cleanup function.
-export function mount(el, win, ctx) {
-  el.textContent = win.arg ? `Opened with ${win.arg}` : 'Hello';
-  win.setTitle('Hello');
-  const timer = setInterval(() => {}, 1000);
-  return () => clearInterval(timer);
-}
-
-// Or, like the built-in apps (src/types.ts AppInstance): menus, unsaved changes, resize.
-export function createInstance(ctx, arg) {
-  return { appId: 'clock', mount(container, win) {}, unmount() {}, getTitle: () => 'Clock' /* getMenus, canClose, onResize, openArg */ };
-}
-```
-
-`win` has `id`, `arg` (the launch argument: a file path, a URL), `setTitle()` and `close()`.
-`ctx` is the app context the built-in apps get: `ctx.desktop` (this page's
-`window.lifo.desktop`), `ctx.box` (the Lifo box: files, processes, `ctx.box.run()`),
-`ctx.settings` (`theme()`), `ctx.files`, `ctx.launch()` and `ctx.open()`.
-
-### Install, and where apps live
-
-```bash
-desktop install ~/lifo-app-clock      # a folder in the box
-desktop install lifo-app-clock        # from npm (the box's npm install -g)
-desktop uninstall clock
-```
-
-An installed app's bundle is `/Applications/<Name>.app`: the package folder, as on a Mac.
-From npm, the box's `npm install -g` fetches the package into `/usr/lib/node_modules` and the
-desktop moves it into its bundle, because `node_modules` folders are never saved with the box
-and the app would be gone after a reload. A package that lands in `/usr/lib/node_modules`
-another way (`npm install -g` in a Terminal) is moved in the same way, a bundle copied into
-`/Applications` is picked up, and one moved to the Trash is uninstalled. The apps bundled with
-the desktop have a bundle there too, with their `package.json` and icon (their code ships in the
-desktop), so `/Applications` lists every app. Finder has it in its sidebar; double-click a
-bundle to open the app, or right-click for Show Package Contents and Uninstall.
-
-On install the desktop reads the manifest, imports the entry from the box through a blob URL
-(bare imports like `import x from 'preact'` go to the CDN, as with Lifo packages; a relative
-import needs a bundle), registers the app (the Dock, Spotlight and Finder update at once) and
-its `lifo.commands`. At boot it does the same for every bundle in `/Applications`.
-
-Apps run in the desktop's page with the same context as the built-in apps, the way a Lifo
-package's command runs in the box: an app can do anything the desktop can. Install apps you
-trust. A page you don't trust belongs in `desktop register --url`, which shows it in a sandboxed
-iframe for the session.
-
-The built-in apps are packages in the same format in `apps/desktop/src/apps/<id>/`, bundled with
-the desktop so it starts without loading anything, and registered through the same manifest
-code. `packages/lifo-app-clock` is a complete example to copy.
+[Lifo Desktop apps](desktop-apps.md) has the rest: how the desktop loads apps (with a diagram),
+the manifest, the entry module and what an app gets, commands, file types and URL schemes,
+building, publishing and installing from npm, a walkthrough with `lifo-app-clock`, and what an
+installed app can do.
 
 ## Firefox
 

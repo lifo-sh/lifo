@@ -33,6 +33,7 @@ Where Lifo runs and how to start it in each place.
 - [An AI agent in the tab](build/agents.md): `agent` (WebLLM on WebGPU) and `browser`, a text web browser
 - [Embedding](build/embedding.md): a terminal, file explorer and preview in your app, or the playground
 - [Lifo Desktop](build/desktop.md): its API for windows and apps (`window.lifo.desktop`), the `desktop` command, Firefox
+- [Lifo Desktop apps](build/desktop-apps.md): what an app is, how the desktop loads it, the manifest, building, installing and publishing one
 - [Recipes](build/recipes.md): a Vite app, an Expo app, a database, an agent loop
 
 ## 4. lifo.sh
