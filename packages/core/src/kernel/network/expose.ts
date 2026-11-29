@@ -33,8 +33,7 @@
  */
 
 import { dispatchRequest } from './dispatch.js';
-import { VirtualUpgradeSocket } from './ws-pipe.js';
-import { getUpgradeHandlers } from '../../node-compat/http.js';
+import { deliverUpgrade } from './ws-pipe.js';
 import type { VirtualRequestHandler } from '../index.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -136,35 +135,29 @@ export function exposePort(
 		// WebSocket (and any other) upgrade: forward raw bytes both ways and let the
 		// in-VM server own the handshake, so nothing here has to speak RFC 6455.
 		server.on('upgrade', (req: any, socket: any, head: Uint8Array) => {
-			const upgradeHandler = getUpgradeHandlers(portRegistry).get(vmPort);
-			if (!upgradeHandler) {
-				socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
-				return;
-			}
-
-			const vmSocket = new VirtualUpgradeSocket(
-				(bytes) => { try { socket.write(bytes); } catch { /* client vanished */ } },
-				() => { try { socket.destroy(); } catch { /* already gone */ } },
-			);
-
-			socket.on('data', (chunk: Uint8Array) => vmSocket.emit('data', chunk));
-			socket.on('close', () => vmSocket.destroy());
-			socket.on('error', () => vmSocket.destroy());
-
 			const headers: Record<string, string> = {};
 			for (const [key, value] of Object.entries(req.headers ?? {})) {
 				headers[key] = Array.isArray(value) ? value.join(', ') : String(value);
 			}
 
-			const delivered = upgradeHandler(
+			const vmSocket = deliverUpgrade(
+				portRegistry,
+				vmPort,
 				{ method: req.method ?? 'GET', url: req.url ?? '/', headers },
-				vmSocket,
 				head && head.length > 0 ? head : new Uint8Array(0),
+				{
+					write: (bytes) => { try { socket.write(bytes); } catch { /* client vanished */ } },
+					close: () => { try { socket.destroy(); } catch { /* already gone */ } },
+				},
 			);
-			if (!delivered) {
+			if (!vmSocket) {
 				socket.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
-				vmSocket.destroy();
+				return;
 			}
+
+			socket.on('data', (chunk: Uint8Array) => vmSocket.emit('data', chunk));
+			socket.on('close', () => vmSocket.destroy());
+			socket.on('error', () => vmSocket.destroy());
 		});
 
 		server.on('error', (error: Error) => reject(error));

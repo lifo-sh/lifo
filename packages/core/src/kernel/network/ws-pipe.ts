@@ -114,6 +114,36 @@ export class VirtualUpgradeSocket extends EventEmitter {
 	uncork(): void {}
 }
 
+/**
+ * Hand a client's HTTP upgrade request (WebSocket or any other protocol) to
+ * the in-VM server on `port`, as raw bytes both ways: the server runs its own
+ * handshake and framing over the returned socket stand-in. `write` gets every
+ * byte the server sends and `close` fires once when either side ends. Feed the
+ * client's later bytes with `socket.emit('data', chunk)` and end it with
+ * `socket.destroy()`.
+ *
+ * Returns null when no server on that port handles upgrades.
+ */
+export function deliverUpgrade(
+	portRegistry: Map<number, VirtualRequestHandler>,
+	port: number,
+	req: { method: string; url: string; headers: Record<string, string> },
+	head: Uint8Array,
+	transport: { write(bytes: Uint8Array): void; close(): void },
+): VirtualUpgradeSocket | null {
+	const upgradeHandler = getUpgradeHandlers(portRegistry).get(port);
+	if (!upgradeHandler) return null;
+	const socket = new VirtualUpgradeSocket(
+		(bytes) => transport.write(bytes),
+		() => transport.close(),
+	);
+	if (!upgradeHandler(req, socket, head)) {
+		socket.destroyed = true; // never delivered: tear down without reporting a close
+		return null;
+	}
+	return socket;
+}
+
 /** What the transport above the pipe is told. */
 export interface WsPipeHooks {
 	/** The server completed its 101 handshake. */
