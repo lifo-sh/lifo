@@ -10,6 +10,7 @@ import type { NarInfo } from './narinfo.js';
 import { Resolver, parseInstallable, DEFAULT_INDEX_URL, type Resolved } from './resolve.js';
 import { defaultCache } from './cache.js';
 import { HELPER_BIN, type NixStore } from './store.js';
+import { isTty } from './platform.js';
 
 export interface Prepared {
   guest: Guest;
@@ -35,11 +36,7 @@ async function caBundle(resolver: Resolver, store: NixStore): Promise<string | n
 const MiB = 1024 * 1024;
 const fmtMiB = (n: number) => `${(n / MiB).toFixed(1)} MiB`;
 
-/** True when stdin is the terminal itself (not a pipe, a file or captured input). */
-export function isTty(ctx: CommandContext): boolean {
-  const s = ctx.stdin as unknown as { feed?: unknown; closed?: boolean } | undefined;
-  return !!ctx.setRawMode && !!s && typeof s.feed === 'function' && s.closed === false;
-}
+export { isTty };
 
 function verbose(ctx: CommandContext): boolean {
   return !!ctx.stderr.isTTY || ctx.env.LIFO_NIX_VERBOSE === '1';

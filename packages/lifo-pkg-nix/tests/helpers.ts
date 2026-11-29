@@ -13,7 +13,8 @@ export function makeVfs(): VFS {
 export function makeCtx(vfs: VFS, args: string[], opts: { cwd?: string; stdin?: string; env?: Record<string, string> } = {}): Ctx {
   const ctx = {
     args,
-    env: { HOME: '/home/user', USER: 'user', PATH: '/usr/bin:/bin', GREETING: 'hi', ...opts.env },
+    // The guest unless a test asks for the native path: on a Linux host with Nix, auto would pick it.
+    env: { HOME: '/home/user', USER: 'user', PATH: '/usr/bin:/bin', GREETING: 'hi', LIFO_NIX_BACKEND: 'guest', ...opts.env },
     cwd: opts.cwd ?? '/home/user',
     vfs,
     stdout: { write(t: string) { ctx.out += t; } },
@@ -26,7 +27,7 @@ export function makeCtx(vfs: VFS, args: string[], opts: { cwd?: string; stdin?: 
   return ctx;
 }
 
-/** stdin as the terminal: feed() lines in, read() them out; close() is end of file. */
+/** stdin as the terminal: feed() lines in, read() them out; close() is end of file (Ctrl+D), as in core's TerminalStdin. */
 export class FakeTty {
   private queue: string[] = [];
   private waiting: ((s: string | null) => void) | null = null;
@@ -47,13 +48,16 @@ export class FakeTty {
     if (this.closed) return null;
     return new Promise((r) => (this.waiting = r));
   }
+  /** Everything until end of file: on a terminal that is Ctrl+D, as in the shell. */
   async readAll() {
-    return '';
+    const parts: string[] = [];
+    for (let s = await this.read(); s !== null; s = await this.read()) parts.push(s);
+    return parts.join('');
   }
 }
 
 /** A context whose stdin and stdout are a terminal. */
-export function makeTtyCtx(vfs: VFS, args: string[], tty: FakeTty, opts: { cwd?: string } = {}): Ctx {
+export function makeTtyCtx(vfs: VFS, args: string[], tty: FakeTty, opts: { cwd?: string; env?: Record<string, string> } = {}): Ctx {
   const ctx = makeCtx(vfs, args, opts);
   ctx.stdin = tty;
   ctx.setRawMode = () => {};

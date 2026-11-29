@@ -19,7 +19,7 @@
 
 import type { CommandContext } from '@lifo-sh/core';
 import type { DistroSpec } from './distro.js';
-import { copyBack, copyOut, hostPathOf } from './native.js';
+import { copyBack, copyOut, hostPathOf, type Copied } from './native.js';
 import { isNode, nodeImport } from './platform.js';
 import { isTty } from './run.js';
 
@@ -79,7 +79,7 @@ export async function runNativeDistro(ctx: CommandContext, spec: DistroSpec, _na
 
   let cwd = hostPathOf(ctx.cwd);
   let tmp: string | null = null;
-  let before: Map<string, string> | null = null;
+  let before: Map<string, Copied> | null = null;
   if (!cwd) {
     tmp = await fs.mkdtemp(`${os.tmpdir()}/lifo-${spec.name}-`);
     before = await copyOut(ctx.vfs, ctx.cwd, tmp, fs);

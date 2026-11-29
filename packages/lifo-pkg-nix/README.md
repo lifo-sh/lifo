@@ -117,9 +117,12 @@ Downloads are kept: in Node under `~/.cache/lifo-nix` (NARs decompressed, about 
 download), in browsers in the Cache API (compressed).
 
 **Native path.** In Node on Linux, when `nix` or `nix-portable` is on the host's PATH, `nix` and
-`nix-shell` run the host's Nix with the same arguments instead. An embedder whose box files live
-in a host directory says where with `setNativeHost({ hostPath })`; otherwise the working
-directory is copied to a temporary directory and back.
+`nix-shell` run the host's Nix with the same arguments instead, on the host's own system (an
+x86_64 host runs x86_64 packages). An embedder whose box files live in a host directory says
+where with `setNativeHost({ hostPath })`; otherwise the working directory (without
+`node_modules`) is copied to a temporary directory and back, so paths outside it are the host's.
+On a host with no nixpkgs channel, `<nixpkgs>` (which `nix-shell -p` needs) falls back to the
+flake registry's nixpkgs. Programs get pipes, not a terminal: typed lines reach them as entered.
 
 ## Where it runs
 
