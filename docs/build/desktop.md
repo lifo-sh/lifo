@@ -1,0 +1,303 @@
+# Lifo Desktop: windows, apps and the `desktop` command
+
+[Lifo Desktop](https://lifo.sh/desktop) is a macOS-like desktop that runs in a browser tab
+(`apps/desktop` in the repo): Finder, Terminal, Browser, Firefox, TextEdit, Activity Monitor and
+System Settings, all on one Lifo box. Everything it can do to windows and apps goes through one
+API, which you can reach three ways:
+
+- **From a shell**: the `desktop` command, in every Terminal tab and in `box.commands.run()`.
+  Text for people, `--json` for scripts and agents.
+- **From the page**: `window.lifo.desktop`, for a host page on the same origin, a test, or an
+  agent driving the browser (Playwright, a browser extension).
+- **From an app**: `ctx.desktop`, the same object, in the `AppContext` every app gets.
+
+```bash
+desktop open terminal ~/Projects
+desktop open firefox https://example.com
+desktop snap firefox left && desktop snap terminal right
+desktop windows
+```
+
+```text
+ID  APP       STATE    X    Y   SIZE     TITLE
+w3  terminal  focused  700  28  700x788  user@lifo: ~/Projects
+w4  firefox   -        0    28  700x788  Example Domain
+w1  finder    -        210  117 860x520  user
+```
+
+## Windows and targets
+
+Every window has an id, `w1`, `w2`, … in the order windows open. An id is never reused while
+the page lives, so a script can keep one. Wherever a window is expected you can also write:
+
+| Target | Means |
+|---|---|
+| `w3`, or just `3` | that window |
+| `focused` | the focused window |
+| an app id, like `terminal` | that app's frontmost window |
+
+Coordinates are CSS pixels in the desktop page, with (0, 0) at its top-left corner. The menu bar
+takes the top 28 pixels and the Dock the bottom, so windows live in the work area between them
+(`desktop info` prints it). Moves and resizes are kept sensible: a window stays at least its
+app's minimum size, below the menu bar, and with at least 80 pixels of its title bar on screen.
+On phones and narrow windows (compact mode) every window fills the work area and can't be moved.
+
+## The `desktop` command
+
+| Command | What it does |
+|---|---|
+| `desktop apps [--all]` | Apps you can open. `--all` adds hidden ones (About This Box, Panel). |
+| `desktop open <app\|path\|url> [arg]` | Open an app, with an optional argument; a file or folder; or a URL. |
+| `desktop windows [--app <id>]` | Open windows, frontmost first. Alias `ls`. |
+| `desktop focus <win>` | Bring a window to the front (un-minimizing it). |
+| `desktop close <win> [--force]` | Close a window. Without `--force`, an app with unsaved changes can keep it open. |
+| `desktop minimize <win>` | Minimize into the Dock. |
+| `desktop maximize <win>` | Fill the work area. |
+| `desktop restore <win>` | Un-minimize a minimized window, or un-maximize a maximized one. |
+| `desktop move <win> <x> <y>` | Move the window's top-left corner. Negative numbers work. |
+| `desktop resize <win> <w> <h>` | Resize (or `desktop resize <win> 800x600`). |
+| `desktop bounds <win> <x> <y> <w> <h>` | Move and resize at once. |
+| `desktop snap <win> <where>` | `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, `bottom-right`, `center` or `full`. |
+| `desktop title <win> <text>` | Set a window's title. |
+| `desktop quit <app> [--force]` | Close all of an app's windows. |
+| `desktop info` | Screen size, work area, theme, focused window. |
+| `desktop notify [--title <t>] [--timeout <s>] <text>` | Show a notification. `--timeout 0` keeps it until it's closed. |
+| `desktop dock` | Apps pinned to the Dock, in order. |
+| `desktop dock pin <app> [position]` / `unpin <app>` | Change the Dock for this session. |
+| `desktop register <id> --url <url> \| --html-file <file>` | Add an app for this session (see below). |
+| `desktop unregister <id>` | Remove an app you registered. |
+| `desktop events [--json] [kind...]` | Print desktop events as they happen until Ctrl+C. |
+
+`desktop open` decides what you meant in this order: an app id or name (`terminal`,
+`TextEdit`); a path (`/…`, `~/…`, `./…`, or a name that exists in the current directory),
+opened like Finder would (folders in Finder, files by type); a server in the box
+(`localhost:3000`, `:5173/app`), in Browser; a public URL (`https://…` or `example.com`), in
+Firefox when it can run here and in Browser otherwise. An app's argument is made absolute when it
+names a file that exists, so `desktop open textedit notes.md` works from any folder.
+
+| App | Its argument |
+|---|---|
+| `finder` | a folder |
+| `terminal` | a folder to start in, or `run:<command>` to run something |
+| `browser` | a port, `localhost:<port>/path`, an HTML file, or a URL |
+| `firefox` | a URL, or words to search |
+| `textedit` | a file |
+| `settings` | a pane: `appearance`, `wallpaper`, `dock`, `keyboard`, … |
+
+Every command takes `--json` and then prints JSON: the window for window commands, an array for
+`windows`, `apps` and `dock`, and one object per line for `events`. Exit codes: 0 when it worked,
+1 when the desktop said no (no such window, the app kept it open), 2 for a usage mistake.
+
+```bash
+# The id of the window that opened, for later commands
+id=$(desktop open terminal --json | grep '"id"' | cut -d'"' -f4)
+desktop resize $id 900x600
+
+# Tell me when the build is done
+npm run build && desktop notify --title Build "finished" || desktop notify --title Build "failed"
+
+# What the user does with windows, as JSON lines
+desktop events window --json
+```
+
+```text
+{"event":"window:focus","windowId":"w2","appId":"terminal","time":1764412800000}
+{"event":"window:move","windowId":"w2","appId":"terminal","x":406,"y":220,"time":1764412801520}
+```
+
+## From the page: `window.lifo.desktop`
+
+The desktop puts its API on `window.lifo.desktop` once it has booted and then fires a
+`lifo:desktop-ready` event on `window`. The methods are synchronous unless they say otherwise,
+and return plain objects you can serialize.
+
+```js
+// Playwright, or any script in the page
+await page.waitForFunction(() => window.lifo?.desktop);
+const windows = await page.evaluate(() => window.lifo.desktop.windows.list());
+```
+
+```js
+const desktop = window.lifo.desktop;
+
+const term = desktop.apps.launch('terminal', '/home/user/Projects'); // → WindowInfo
+desktop.windows.snap(term.id, 'right');
+desktop.windows.move('finder', 40, 60);
+await desktop.open('https://example.com'); // Firefox, or Browser when Firefox can't run
+
+const off = desktop.on('window:close', ({ windowId, appId }) => console.log('closed', windowId, appId));
+
+desktop.notify({ title: 'Deploy', body: 'Live at https://example.com', timeout: 0, onClick: () => desktop.open('https://example.com') });
+```
+
+A host page on the same origin can reach it through the iframe: `frame.contentWindow.lifo.desktop`.
+There is deliberately no `postMessage` bridge: any page can frame the desktop, and a bridge would
+let it drive the Terminal. A bridge with an origin allowlist is a possible follow-up.
+
+### Reference
+
+```ts
+interface DesktopAPI {
+  version: 1;
+  info(): DesktopInfo; // { screen, workArea, compact, theme, focused, windows, apps }
+
+  windows: {
+    list(filter?: { appId?: string }): WindowInfo[]; // frontmost first
+    get(target): WindowInfo | null;                  // null instead of throwing
+    focused(): WindowInfo | null;
+    focus(target): WindowInfo;
+    move(target, x, y): WindowInfo;
+    resize(target, width, height): WindowInfo;
+    setBounds(target, { x?, y?, width?, height? }): WindowInfo;
+    minimize(target): Promise<WindowInfo>;
+    maximize(target): WindowInfo;
+    restore(target): WindowInfo;
+    snap(target, position): WindowInfo;
+    setTitle(target, title): WindowInfo;
+    close(target, { force? }?): Promise<boolean>;    // false: the app kept it open
+    create({ title, url | html | mount, x?, y?, width?, height? }): WindowInfo;
+  };
+
+  apps: {
+    list({ all? }?): AppInfo[];
+    get(appId): AppInfo | null;
+    launch(appId, arg?): WindowInfo;
+    register(spec: AppSpec | AppDefinition): AppInfo;
+    unregister(appId): Promise<boolean>;
+    quit(appId, { force? }?): Promise<boolean>;
+  };
+
+  open(target, arg?): Promise<WindowInfo>;
+  notify(text | { title?, body?, appId?, timeout?, onClick? }): { id, close() };
+  dock: { pinned(): string[]; pin(appId, index?): string[]; unpin(appId): string[] };
+  menu: { add({ label, items: [{ label, action?, shortcut?, separator?, disabled? }] }): () => void };
+  on(event, handler): () => void;
+  events: string[];
+}
+
+interface WindowInfo {
+  id: string; appId: string; appName: string; title: string;
+  x: number; y: number; width: number; height: number;
+  focused: boolean; minimized: boolean; maximized: boolean; zIndex: number;
+}
+
+interface AppInfo {
+  id: string; name: string; extensions: string[];
+  singleton: boolean; hidden: boolean; builtin: boolean; pinned: boolean; windows: number;
+}
+```
+
+Failures throw a `DesktopError` with a `code`: `not_found` (no such window, app or file),
+`invalid` (a bad argument), `refused` (for example replacing a built-in app) or `unavailable`.
+The `desktop` command prints the message and exits 1, or 2 for `invalid`.
+
+### Events
+
+`desktop.on(name, handler)` and `desktop events` take these names. Window events carry
+`windowId` and `appId`.
+
+| Event | Extra fields | When |
+|---|---|---|
+| `window:open`, `window:close` | | a window opened or closed |
+| `window:focus` | | a window came to the front |
+| `window:minimize`, `window:restore` | | minimized into the Dock, and back |
+| `window:maximize`, `window:unmaximize` | | zoomed to the work area, and back |
+| `window:move` | `x`, `y` | after a drag, a snap or an API call (not on every frame) |
+| `window:resize` | `width`, `height` | after a resize, a zoom or an API call |
+| `window:title` | `title` | the title changed |
+| `desktop:focus` | | no window is focused (the desktop was clicked) |
+| `app:launch` | `appId`, `arg?` | an app opened a new window |
+| `app:register`, `app:unregister` | `appId` | an app was added or removed |
+| `notification:show` | `id`, `title`, `body`, `appId?` | a notification appeared |
+| `notification:click`, `notification:close` | `id` | it was clicked, or went away |
+| `dock:change`, `menu:update`, `settings:change`, `trash:change` | | the Dock, menus, settings or Trash changed |
+
+## Adding apps
+
+`apps.register()` takes a short `AppSpec`: an id, a name and one of `url`, `html` or `mount`.
+
+```js
+// A server running in the box, as an app in the Dock
+desktop.apps.register({ id: 'blog', name: 'My Blog', icon: '📝', url: 'localhost:3000', pin: true });
+
+// A page of your own (a sandboxed iframe: its scripts run but can't reach the desktop)
+desktop.apps.register({ id: 'hello', name: 'Hello', html: '<h1>Hello from an app</h1>' });
+
+// Your own DOM, with a handle on the window
+desktop.apps.register({
+  id: 'clock',
+  name: 'Clock',
+  size: { width: 280, height: 160 },
+  mount(el, win) {
+    const tick = () => (el.textContent = new Date().toLocaleTimeString());
+    const timer = setInterval(tick, 1000);
+    tick();
+    return () => clearInterval(timer); // runs when the window closes
+  },
+});
+```
+
+| `AppSpec` field | |
+|---|---|
+| `id` | lowercase letters, digits, `-` and `_`, starting with a letter; not a built-in app's id |
+| `name` | shown in the Dock, the menu bar and Spotlight |
+| `url` | a page in an iframe. `localhost:<port>` (or `:<port>`) is a server in the box. `{arg}` is replaced with the launch argument. |
+| `html` | HTML in a sandboxed iframe |
+| `mount(el, win)` | draw it yourself; `win` has `id`, `arg`, `setTitle()` and `close()`. Return a cleanup function. |
+| `icon` | SVG markup, an image URL, or one or two characters (an emoji, initials) on a colored tile. Default: the name's first letter. |
+| `title`, `size`, `minSize`, `singleton`, `hidden` | window title, sizes, one window at most, not in the Dock |
+| `extensions` | file types it opens, like `['.csv']`; opening such a file launches it with the path |
+| `pin` | add it to the Dock |
+
+For full control, pass an `AppDefinition` like the built-in apps (`src/types.ts`):
+`createInstance(ctx, arg)` returns an `AppInstance` with `mount()`, `unmount()`, `getTitle()`
+and optional `getMenus()`, `canClose()`, `onResize()` and `openArg()` (a single-window app was
+launched again with an argument).
+
+From a shell, `desktop register` does the same with a URL or an HTML file:
+
+```bash
+cd ~/Projects/blog && npx serve -l 3000 &
+desktop register blog --url localhost:3000 --name "My Blog" --icon 📝 --size 1000x700 --pin
+desktop open blog
+```
+
+Registered apps last until the page reloads. For a window that isn't an app (a report, a
+preview), `desktop.windows.create({ title, html })` opens one directly.
+
+## Firefox
+
+The Firefox app is a real Firefox (Gecko compiled to WebAssembly) in a window, the same engine as
+the playground's browser agent ([An AI agent in the tab](agents.md#a-real-firefox-next-to-the-terminal)).
+It reaches the real web through a network relay; servers in the box are for the Browser app.
+There is one Firefox window at most: each one is a whole engine, and they would share a profile.
+Opening Firefox again with a URL navigates that window.
+
+`browser` drives it from the Terminal with the same verbs as everywhere else, and opens Firefox
+when it isn't open:
+
+```bash
+desktop open firefox https://news.ycombinator.com
+browser state | head
+browser click new
+browser text | head -20
+```
+
+Firefox needs three things. When one is missing, the window says which and how to fix it, and
+`desktop open <url>` uses Browser instead.
+
+- **The release at `/firefox/`** on the desktop's origin. lifo.sh serves it. The desktop's dev
+  server serves it from the website checkout next to the lifo repo (`pnpm fetch:firefox` there),
+  or from `LIFO_FIREFOX_DIR`.
+- **A cross-origin isolated page**, for `SharedArrayBuffer`. The dev server sends
+  `Document-Isolation-Policy: isolate-and-credentialless` with the desktop's HTML, which isolates
+  it in Chrome.
+- **A network relay.** On lifo.sh, log in. The dev server runs one on localhost.
+
+## Limits
+
+- Apps and Dock changes made through the API last for the session; a reload starts from the
+  built-in apps.
+- Coordinates are page pixels, not physical screen pixels, and compact mode ignores moves.
+- `window:move` and `window:resize` fire when an interaction ends, not on every frame of a drag.
+- The API is on the page (same origin only). There is no cross-origin bridge.
