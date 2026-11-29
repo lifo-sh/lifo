@@ -14,7 +14,9 @@ const NpmExample = lazy(() => import('@/examples/npm'));
 const ExplorerExample = lazy(() => import('@/examples/explorer'));
 const FfmpegExample = lazy(() => import('@/examples/ffmpeg'));
 const PythonExample = lazy(() => import('@/examples/python'));
-const LinuxExample = lazy(() => import('@/examples/linux'));
+const AlpineExample = lazy(() => import('@/examples/alpine'));
+const DebianExample = lazy(() => import('@/examples/debian'));
+const NixExample = lazy(() => import('@/examples/nix'));
 const ViteReactExample = lazy(() => import('@/examples/vite-react'));
 const ViteReactTsExample = lazy(() => import('@/examples/vite-react-ts'));
 const CreateViteExample = lazy(() => import('@/examples/create-vite'));
@@ -70,7 +72,9 @@ export const examples: ExampleConfig[] = [
   // ── Installable Packages ──
   { id: 'git', label: 'Git', group: 'Installable Packages', Component: GitExample },
   { id: 'python', label: 'Python', group: 'Installable Packages', Component: PythonExample },
-  { id: 'linux', label: 'Linux packages (Alpine, Debian, Nix)', group: 'Installable Packages', Component: LinuxExample },
+  { id: 'alpine', label: 'Alpine (apk)', group: 'Installable Packages', subgroup: 'Linux packages', Component: AlpineExample },
+  { id: 'debian', label: 'Debian (apt)', group: 'Installable Packages', subgroup: 'Linux packages', Component: DebianExample },
+  { id: 'nix', label: 'Nix (nixpkgs)', group: 'Installable Packages', subgroup: 'Linux packages', Component: NixExample },
   { id: 'ffmpeg', label: 'FFmpeg', group: 'Installable Packages', Component: FfmpegExample },
   { id: 'orchd', label: 'ORCHD (orchd.json)', group: 'Installable Packages', Component: OrchdExample },
   // ── Develop ──
@@ -81,7 +85,7 @@ export const examples: ExampleConfig[] = [
 export const exampleGroups: ExampleGroup[] = ['Examples', 'Real-World Stacks', 'Installable Packages', 'Develop'];
 
 /** Ids that moved: old links keep working. */
-const RENAMED: Record<string, string> = { nix: 'linux' };
+const RENAMED: Record<string, string> = { linux: 'alpine' };
 
 export function findExample(id: string): ExampleConfig {
   id = RENAMED[id] ?? id;
