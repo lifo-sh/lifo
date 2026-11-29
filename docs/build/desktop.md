@@ -1,8 +1,8 @@
 # Lifo Desktop: windows, apps and the `desktop` command
 
 [Lifo Desktop](https://lifo.sh/desktop) is a macOS-like desktop that runs in a browser tab
-(`apps/desktop` in the repo): Finder, Terminal, Browser, Firefox, TextEdit, Activity Monitor and
-System Settings, all on one Lifo box. Everything it can do to windows and apps goes through one
+(`apps/desktop` in the repo): Finder, Examples, Terminal, Code, Browser, Firefox, TextEdit,
+Activity Monitor and System Settings, all on one Lifo box. Everything it can do to windows and apps goes through one
 API, which you can reach three ways:
 
 - **From a shell**: the `desktop` command, in every Terminal tab and in `box.commands.run()`.
@@ -24,6 +24,66 @@ w3  terminal  focused  700  28  700x788  user@lifo: ~/Projects
 w4  firefox   -        0    28  700x788  Example Domain
 w1  finder    -        210  117 860x520  user
 ```
+
+## Examples
+
+The Examples app (second in the Dock) has the playground's example projects as cards: React +
+Vite, React + TypeScript, Express, Postgres (PGlite), a Supabase todo app and Lifo News on tinbase,
+Expo, Expo Router and Expo + Supabase, plus Next.js and TanStack Start where the playground has
+their templates. Running one:
+
+1. writes its files into `~/Examples/<id>` (files you already edited there are kept; **Start
+   Over** in the card's menu, or `--fresh`, writes them all again),
+2. opens Code on its main file, top left, and a Terminal in its folder, bottom left, which types
+   its commands (`npm install && npm run dev`, for example),
+3. when its server listens and answers, opens the Browser on it in the right half.
+
+On a small screen Code is skipped and the Terminal takes the left half. An example that only
+prints (PGlite) gets the Terminal on the left and Code on the right. Running an example that is
+already running brings its windows forward; closing its Terminal stops it. If its usual port is
+taken (Vite moves to 5174), the Browser follows the server to its new port.
+
+```bash
+desktop examples                       # the list, with each one's port and state
+desktop examples open express          # run it (the same code path as the app)
+desktop examples open vite-react --wait --json   # return once the Browser is open
+```
+
+The examples are the playground's templates (`apps/playground/src/data/templates/*.ts`),
+loaded with `import.meta.glob`, not copies: `apps/desktop/src/examples/registry.ts` adds what a
+template doesn't say (the command, the port, the file to open), and an example whose template
+file isn't in the checkout is hidden.
+
+## Code
+
+Code is a simple editor: a file tree of the project on the left, files in tabs on the right, in
+Monaco (the editor inside VS Code) with syntax colouring for JavaScript, TypeScript, CSS, HTML,
+JSON, Markdown, Python, shell, YAML and more. Only Monaco's core and its colourisers load, the
+first time Code opens; there are no language services, so no IntelliSense or type errors.
+
+- ⌘S (or Ctrl+S) saves; an edited tab shows a dot, and closing asks to save.
+- Code files (`.js`, `.ts`, `.jsx`, `.json`, `.css`, `.py`, …) open in Code from Finder, the
+  desktop and `desktop open server.js`; TextEdit stays in Open With.
+- The tree shows the file's project: the nearest folder up with a `package.json` or `.git`.
+  Right-click for new files and folders, rename, Show in Finder, Open in Terminal, Trash.
+- A file that changes on disk (a Terminal, a formatter) reloads when you haven't edited it.
+
+## Activity Monitor
+
+Activity Monitor opens on **Apps**: every running app with its windows, frontmost first, each
+with its title, id (`w3`), state and size, and **Show** and **Close** buttons (Quit on the app's
+row closes all its windows). It follows the desktop's window events, so a window shows up as
+soon as it opens. **Processes**, **Servers** and **Memory** are the box's side.
+`desktop open activity processes` opens a view directly.
+
+## Selecting icons
+
+Press on an empty part of the desktop and drag: a selection rectangle follows the pointer and
+selects the icons it touches as it grows and shrinks. Hold Shift to add to the selection, ⌘ (or
+Ctrl) to toggle; a click on empty space clears it, Escape while dragging puts the previous
+selection back. It works with a mouse, a pen or a finger. The selected icons then act together:
+Enter (or ⌘↓) opens them, ⌘⌫ or Delete moves them to the Trash, dragging one drags them all, and
+⌘A (Ctrl+A) selects every icon. Finder's icon and list views select the same way.
 
 ## Windows and targets
 
@@ -67,6 +127,8 @@ On phones and narrow windows (compact mode) every window fills the work area and
 | `desktop register <id> --url <url> \| --html-file <file>` | Add an app for this session (see below). |
 | `desktop unregister <id>` | Remove an app you registered. |
 | `desktop events [--json] [kind...]` | Print desktop events as they happen until Ctrl+C. |
+| `desktop examples` | The example projects, with their ports and whether they're running. |
+| `desktop examples open <id> [--fresh] [--wait]` | Run one (see [Examples](#examples)). `--wait` returns once the Browser is open. |
 
 `desktop open` decides what you meant in this order: an app id or name (`terminal`,
 `TextEdit`); a path (`/…`, `~/…`, `./…`, or a name that exists in the current directory),
@@ -81,7 +143,10 @@ names a file that exists, so `desktop open textedit notes.md` works from any fol
 | `terminal` | a folder to start in, or `run:<command>` to run something |
 | `browser` | a port, `localhost:<port>/path`, an HTML file, or a URL |
 | `firefox` | a URL, or words to search |
+| `code` | a file (opened in a tab) or a folder (shown in the tree) |
 | `textedit` | a file |
+| `examples` | an example id, to run it |
+| `activity` | a view: `apps`, `processes`, `servers`, `memory` |
 | `settings` | a pane: `appearance`, `wallpaper`, `dock`, `keyboard`, … |
 
 Every command takes `--json` and then prints JSON: the window for window commands, an array for
@@ -168,6 +233,11 @@ interface DesktopAPI {
   };
 
   open(target, arg?): Promise<WindowInfo>;
+  examples: {
+    list(): ExampleInfo[];       // id, name, description, folder, command, port, main, run
+    get(id): ExampleInfo | null;
+    open(id, { fresh?, wait? }?): Promise<ExampleRun>; // { id, folder, state, terminal, browser, code, port, url }
+  };
   notify(text | { title?, body?, appId?, timeout?, onClick? }): { id, close() };
   dock: { pinned(): string[]; pin(appId, index?): string[]; unpin(appId): string[] };
   menu: { add({ label, items: [{ label, action?, shortcut?, separator?, disabled? }] }): () => void };
@@ -210,6 +280,7 @@ The `desktop` command prints the message and exits 1, or 2 for `invalid`.
 | `app:register`, `app:unregister` | `appId` | an app was added or removed |
 | `notification:show` | `id`, `title`, `body`, `appId?` | a notification appeared |
 | `notification:click`, `notification:close` | `id` | it was clicked, or went away |
+| `example:change` | `id`, `state`, `port` | an example run started, became ready, stopped, or one of its windows opened or closed |
 | `dock:change`, `menu:update`, `settings:change`, `trash:change` | | the Dock, menus, settings or Trash changed |
 
 ## Adding apps
