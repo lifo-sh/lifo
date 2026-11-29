@@ -238,6 +238,11 @@ Limits: responses are buffered whole (server-sent events arrive when the respons
 with every other transport into the box. The box must run in the page (a `Kernel` or `Sandbox`);
 a worker box's port registry isn't reachable from Firefox's page.
 
+`beforeunload` doesn't exist for pages in this Firefox: the WebAssembly build crashes on Back or
+Forward while the page has a `beforeunload` listener, and Vite's client adds one to every dev
+page. So `addEventListener('beforeunload')` and `onbeforeunload` register `pagehide` listeners
+instead (they fire when the page goes away, with no "leave this page?" prompt).
+
 ## A real Chromium, on Lifo's Browser service
 
 Where there's no Firefox pane (a cloud box, `lifo-sh`, a Node app), `browser` can drive a real

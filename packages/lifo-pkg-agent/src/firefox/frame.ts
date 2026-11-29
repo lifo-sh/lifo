@@ -12,6 +12,7 @@
 // Given a `box`, Firefox's WISP connection is answered in this page instead (local-network.ts):
 // localhost and names /etc/hosts maps to loopback reach the box's servers, the rest goes to the relay.
 import { installHelpers } from './page-helpers.js';
+import { NO_BEFOREUNLOAD } from './no-beforeunload.js';
 import type { BoxSource, RelaySocket } from './local-network.js';
 
 type GeckoWindow = Window & { geckoEvalChrome?: (js: string) => Promise<string> };
@@ -135,6 +136,9 @@ export class FirefoxFrame {
     await poll(async () => ((await win.geckoEvalChrome!('typeof gBrowser')) === 'object' ? true : null), 60_000, 250);
     await this.install();
     await this.evalChrome(PRIVACY_PREFS);
+    // Back or Forward on a page with a beforeunload listener (every Vite dev page) crashes this
+    // build; pages get pagehide listeners instead (no-beforeunload.ts).
+    await this.evalChrome(NO_BEFOREUNLOAD);
     // Firefox refuses 0.0.0.0 so web pages can't reach services on your machine through it. Here
     // 0.0.0.0, like localhost, is the box, which pages reach through localhost anyway, and it is the
     // address dev servers print (http://0.0.0.0:8000), so let it through when there is a box.
