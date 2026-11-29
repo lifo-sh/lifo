@@ -703,3 +703,33 @@
   width: 100%;
   height: 100%;
 }
+
+/* Windows from the API (api/webapp.ts): an iframe or the caller's own DOM. */
+.lf-webapp {
+  position: relative;
+  height: 100%;
+  overflow: auto;
+  background: var(--content-bg);
+  color: var(--text);
+}
+.lf-webapp-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #fff;
+}
+.lf-webapp-error {
+  padding: 24px;
+  color: var(--text-2);
+}
+
+.lf-dock-icon img,
+.lf-switcher-icon img,
+.lf-spotlight-icon img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 22%;
+  object-fit: cover;
+}

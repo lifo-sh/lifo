@@ -47,11 +47,46 @@ export const APP_ICONS = {
   about: tile(['#1a1b26', '#0b0c14'], `
     <path d="M18 24l9 8-9 8" fill="none" stroke="#9ece6a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
     <rect x="31" y="37" width="15" height="5" rx="2" fill="#9ece6a"/>`),
+  panel: tile(['#64748b', '#334155'], `
+    <rect x="14" y="16" width="36" height="32" rx="4" fill="#fff" fill-opacity=".95"/>
+    <path d="M14 24h36" stroke="#334155" stroke-opacity=".35" stroke-width="2"/>
+    <path d="M20 31h18M20 37h24M20 43h12" stroke="#64748b" stroke-width="2.4" stroke-linecap="round"/>`),
   preview: tile(['#f472b6', '#7c3aed'], `
     <rect x="15" y="17" width="34" height="30" rx="4" fill="#fff" fill-opacity=".95"/>
     <circle cx="25" cy="27" r="4" fill="#f59e0b"/>
     <path d="M17 45l11-11 7 7 5-5 9 9z" fill="#7c3aed" fill-opacity=".8"/>`),
 };
+
+const LETTER_COLORS: [string, string][] = [
+  ['#60a5fa', '#2563eb'],
+  ['#34d399', '#059669'],
+  ['#f472b6', '#db2777'],
+  ['#fbbf24', '#d97706'],
+  ['#a78bfa', '#7c3aed'],
+  ['#f87171', '#dc2626'],
+  ['#2dd4bf', '#0d9488'],
+];
+
+/** A tile with one or two characters (initials or an emoji), colored by `seed`. */
+export function letterIcon(text: string, seed = text): string {
+  let hash = 0;
+  for (const ch of seed) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+  const label = [...text].slice(0, 2).join('').replace(/[&<>"']/g, '');
+  const size = [...label].length > 1 ? 24 : 30;
+  return tile(LETTER_COLORS[hash % LETTER_COLORS.length], `
+    <text x="32" y="33" font-family="system-ui, sans-serif" font-size="${size}" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central">${label}</text>`);
+}
+
+/**
+ * An app icon from what an embedder or script gave: SVG markup as is, an image URL in an <img>,
+ * anything else (an emoji, initials) on a letter tile. No icon: the name's first letter.
+ */
+export function iconFrom(icon: string | undefined, name: string): string {
+  const s = icon?.trim() ?? '';
+  if (s.startsWith('<svg')) return s;
+  if (/^(https?:\/\/|data:image\/|\/)/.test(s)) return `<img src="${s.replace(/["<>]/g, encodeURIComponent)}" alt="" draggable="false">`;
+  return letterIcon(s || name.trim().charAt(0).toUpperCase() || '?', name);
+}
 
 export function trashIcon(full: boolean): string {
   return `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">

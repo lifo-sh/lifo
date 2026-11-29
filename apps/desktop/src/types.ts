@@ -5,6 +5,7 @@ import type { AppRegistry } from './core/AppRegistry';
 import type { Settings } from './core/settings';
 import type { DesktopWindow } from './core/Window';
 import type { FileOps } from './core/files';
+import type { DesktopAPI } from './api/types';
 
 // ─── App Context ───
 
@@ -16,6 +17,8 @@ export interface AppContext {
   appRegistry: AppRegistry;
   settings: Settings;
   files: FileOps;
+  /** The public desktop API (window.lifo.desktop): windows, apps, notifications, events. */
+  desktop: DesktopAPI;
   /** Open a path with the right app (folders in Finder, files by extension). */
   open(path: string): DesktopWindow | null;
   /** Launch an app (a new window, or the open one for single-window apps), optionally with a path or URL. */

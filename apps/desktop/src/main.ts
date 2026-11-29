@@ -6,6 +6,7 @@ import './styles/menubar.css';
 import './styles/dock.css';
 import './styles/spotlight.css';
 import './styles/apps.css';
+import './styles/notifications.css';
 
 import { DesktopBox, HOME } from './core/box';
 import { EventBus } from './core/EventBus';
@@ -25,6 +26,8 @@ import { registerBuiltinApps, PINNED } from './apps/index';
 import { newTerminalTab } from './apps/terminal/TerminalApp';
 import type { AppContext, MenuCategory } from './types';
 import { finderDefinition } from './apps/finder/FinderApp';
+import { Notifications } from './core/Notifications';
+import { createDesktopAPI, createDesktopCommand, appFromSpec, createPanel, type DesktopAPI, type MenuItemSpec } from './api';
 
 async function boot() {
   const root = document.getElementById('desktop-root')!;
@@ -51,11 +54,16 @@ async function boot() {
 
   // eslint-disable-next-line prefer-const
   let wm: WindowManager;
+  // eslint-disable-next-line prefer-const
+  let api: DesktopAPI;
   const ctx: AppContext = {
     box,
     eventBus: bus,
     get windowManager() {
       return wm;
+    },
+    get desktop() {
+      return api;
     },
     appRegistry: registry,
     settings,
@@ -70,6 +78,10 @@ async function boot() {
       return registry.launch(appId, ctx, arg);
     },
   };
+  /** The Dock's pinned apps; the API pins and unpins in place. */
+  const pinned = [...PINNED];
+  /** Menus added through the API, shown after the focused app's menus. */
+  const extraMenus: MenuCategory[] = [];
 
   const desktop = new Desktop(root, { box, settings, files, open: (p) => ctx.open(p), launch: (id, arg) => ctx.launch(id, arg), blur: () => wm.blurAll() });
   wm = new WindowManager(bus, desktop.windowLayer, settings);
@@ -199,6 +211,7 @@ async function boot() {
       }
     }
     out.push(...appBy.values());
+    out.push(...extraMenus);
     out.push(...std.filter((c) => c.label === 'Window' || c.label === 'Help'));
     return out;
   };
@@ -243,7 +256,7 @@ async function boot() {
     registry,
     settings,
     ctx: () => ctx,
-    pinned: PINNED,
+    pinned,
     trashCount: () => files.trashCount(),
     moveToTrash: (paths) => files.moveToTrash(paths),
     emptyTrash: () => void files.emptyTrash(),
@@ -292,8 +305,44 @@ async function boot() {
     settings: () => ctx.launch('settings'),
   });
 
+  // ─── The public API, on the page and in the shell ───
+
+  const notifications = new Notifications(root, bus, (appId) => registry.get(appId));
+  api = createDesktopAPI({
+    wm,
+    registry,
+    bus,
+    launch: (appId, arg) => ctx.launch(appId, arg),
+    openPath: (path) => ctx.open(path),
+    exists: (path) => box.vfs.exists(path),
+    home: HOME,
+    webApp: async () => 'browser',
+    appFromSpec,
+    createPanel: (opts) => createPanel(ctx, opts),
+    notify: (opts) => notifications.show(opts),
+    pinned,
+    addMenu(menu) {
+      const cat: MenuCategory = { label: menu.label, items: menu.items.map((i: MenuItemSpec) => ({ ...i, label: i.separator ? '' : i.label })) };
+      extraMenus.push(cat);
+      bus.emit('menu:update', {});
+      return () => {
+        const i = extraMenus.indexOf(cat);
+        if (i >= 0) extraMenus.splice(i, 1);
+        bus.emit('menu:update', {});
+      };
+    },
+    theme: () => settings.theme(),
+    screen: () => ({ width: window.innerWidth, height: window.innerHeight }),
+  });
+
+  box.registry.register('desktop', createDesktopCommand(() => api));
+
+  // For host pages (same origin) and agents driving the browser: window.lifo.desktop, plus an
+  // event once it's there. Not over postMessage: any page that frames the desktop could drive it.
+  const w = window as unknown as { lifo?: Record<string, unknown>; __lifoDesktop?: unknown };
+  w.lifo = { ...(w.lifo ?? {}), desktop: api };
   // Exposed for debugging in development, and for tests that drive the desktop.
-  (window as unknown as { __lifoDesktop?: unknown }).__lifoDesktop = { box, wm, registry, ctx, settings, wallpapers: WALLPAPERS.map((w) => w.id) };
+  w.__lifoDesktop = { box, wm, registry, ctx, settings, api, wallpapers: WALLPAPERS.map((x) => x.id) };
 
   progress(100);
   await new Promise((r) => setTimeout(r, 250));
@@ -301,6 +350,7 @@ async function boot() {
   setTimeout(() => splash.remove(), 500);
 
   registry.launch('finder', ctx, HOME);
+  window.dispatchEvent(new CustomEvent('lifo:desktop-ready', { detail: api }));
 }
 
 boot().catch((e) => {
