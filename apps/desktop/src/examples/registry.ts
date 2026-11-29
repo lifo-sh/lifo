@@ -158,8 +158,10 @@ export const EXAMPLES: ExampleDef[] = [
     category: 'Full stack',
     template: 'lifo-news.gen',
     files: (m, root) => call(m, 'lifoNewsFiles', root),
-    command: withSupabase('npm start'),
-    port: 3000,
+    // The dev server (Vite, proxying the API to tinbase), so edits hot-reload. `npm start` is
+    // the production server: it bundles src/ once when it starts and never updates the page.
+    command: withSupabase('npm run dev'),
+    port: 5173,
     main: 'src/App.jsx',
     esbuild: true,
     logo: EXAMPLE_LOGOS.news,
