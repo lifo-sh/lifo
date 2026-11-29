@@ -39,6 +39,11 @@ export function setNativeHost(host: NativeHost | null): void {
   nativeHost = host;
 }
 
+/** The host path of a box path, as the embedder's hook says (null when it can't). */
+export function hostPathOf(vfsPath: string): string | null {
+  return nativeHost?.hostPath?.(vfsPath) ?? null;
+}
+
 type Proc = { platform: string; env: Record<string, string | undefined> };
 
 async function executable(fs: typeof import('node:fs/promises'), path: string): Promise<boolean> {
@@ -79,7 +84,7 @@ const SKIP = new Set(['node_modules']);
 const MAX_COPY_BYTES = 512 * 1024 * 1024;
 
 /** Copy a box directory to the host, returning what was copied (path -> mtime, size) to diff against. */
-async function copyOut(vfs: VFS, from: string, to: string, fs: typeof import('node:fs/promises')): Promise<Map<string, string>> {
+export async function copyOut(vfs: VFS, from: string, to: string, fs: typeof import('node:fs/promises')): Promise<Map<string, string>> {
   const seen = new Map<string, string>();
   let total = 0;
   const walk = async (dir: string, rel: string) => {
@@ -107,7 +112,7 @@ async function copyOut(vfs: VFS, from: string, to: string, fs: typeof import('no
 }
 
 /** Copy back what the command created, changed or removed under the temporary directory. */
-async function copyBack(vfs: VFS, base: string, tmp: string, before: Map<string, string>, fs: typeof import('node:fs/promises')) {
+export async function copyBack(vfs: VFS, base: string, tmp: string, before: Map<string, string>, fs: typeof import('node:fs/promises')) {
   const now = new Set<string>();
   const walk = async (rel: string) => {
     for (const d of await fs.readdir(`${tmp}${rel}`, { withFileTypes: true })) {

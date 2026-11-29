@@ -26,6 +26,7 @@ export { Guest, UNKERNEL_VERSION, UNKERNEL_CDN, getStore } from './guest.js';
 export { setNativeHost, detectNative } from './native.js';
 export type { NativeHost } from './native.js';
 export { default as nixShell } from './nix-shell.js';
+export { alpine, debian, apk, apt, aptGet, linuxCommands, linuxFallback } from './linux.js';
 
 export const VERSION = '0.1.0';
 
