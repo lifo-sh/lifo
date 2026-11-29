@@ -207,6 +207,25 @@ box.commands.<span class="code-fn">register</span>(<span class="code-string">'pi
 <span class="code-string">echo '[1,2,3]' | python3 -c "import json,sys; print(sum(json.load(sys.stdin)))"</span>
 <span class="code-string">python3</span>                      <span class="code-comment">// interactive prompt</span>`;
 
+const CODE_NIX = `\
+<span class="code-comment">// Real nixpkgs binaries (aarch64) in a box: fetched from cache.nixos.org,</span>
+<span class="code-comment">// signatures checked, run in a Linux kernel compiled to WebAssembly.</span>
+<span class="code-keyword">import</span> nix, { nixShell } <span class="code-keyword">from</span> <span class="code-string">'lifo-pkg-nix'</span>
+
+<span class="code-keyword">const</span> box = <span class="code-keyword">await</span> Sandbox.<span class="code-fn">create</span>()
+box.commands.<span class="code-fn">register</span>(<span class="code-string">'nix'</span>, nix)
+box.commands.<span class="code-fn">register</span>(<span class="code-string">'nix-shell'</span>, nixShell)
+
+<span class="code-keyword">await</span> box.fs.<span class="code-fn">writeFile</span>(<span class="code-string">'/home/user/data.json'</span>, <span class="code-string">'{"n": [1, 2, 3]}'</span>)
+<span class="code-keyword">const</span> { stdout } = <span class="code-keyword">await</span> box.commands.<span class="code-fn">run</span>(<span class="code-string">"nix shell nixpkgs#jq -c jq '.n | add' data.json"</span>)
+
+<span class="code-comment">// In the terminal:</span>
+<span class="code-string">nix run nixpkgs#hello</span>
+<span class="code-string">nix run nixpkgs#ripgrep -- -n TODO notes</span>
+<span class="code-string">nix shell nixpkgs#sqlite -c sqlite3 shop.db &lt; schema.sql</span>
+<span class="code-string">nix-shell -p cowsay --run 'cowsay hello'</span>
+<span class="code-string">nix shell nixpkgs#python3</span>     <span class="code-comment">// a shell with python3</span>`;
+
 const CODE_FFMPEG = `\
 <span class="code-comment">// ── Option 1: Install in host app ──</span>
 <span class="code-keyword">import</span> ffmpegCommand <span class="code-keyword">from</span> <span class="code-string">'lifo-pkg-ffmpeg'</span>
@@ -668,6 +687,7 @@ export const codeSnippets: Record<string, string> = {
 	git: CODE_GIT,
 	ffmpeg: CODE_FFMPEG,
 	python: CODE_PYTHON,
+	nix: CODE_NIX,
 	npm: CODE_NPM,
 	cli: CODE_CLI,
 	'lifo-pkg': CODE_LIFO_PKG,
