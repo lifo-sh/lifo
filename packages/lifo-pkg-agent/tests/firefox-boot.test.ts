@@ -77,6 +77,7 @@ describe('rendering at the screen resolution', () => {
     (doc.documentElement as { clientWidth: number }).clientWidth = 640; // the frame resized
     expect(win.innerWidth).toBe(1280);
     expect(appended[0].textContent).toContain('image-rendering: auto');
+    expect(appended[0].textContent).toContain('width: 100vw !important');
   });
 
   it('applyScale(…, 1) leaves the page alone', () => {

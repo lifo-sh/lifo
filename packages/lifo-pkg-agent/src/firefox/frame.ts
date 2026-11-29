@@ -381,7 +381,8 @@ export function applyScale(win: Window, doc: Document, scale: number): void {
     Object.defineProperty(win, prop, { configurable: true, get: () => Math.round(cssSize() * scale) });
   }
   const style = doc.createElement('style');
-  style.textContent = '#screen { image-rendering: auto !important; }';
+  // The release also sets the canvas's CSS size to its pixel size; keep it filling the page.
+  style.textContent = '#screen { width: 100vw !important; height: 100vh !important; image-rendering: auto !important; }';
   doc.head.append(style);
 }
 
