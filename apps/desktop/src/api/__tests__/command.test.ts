@@ -190,4 +190,50 @@ describe('desktop command', () => {
     expect(r.out).toContain('focused    w2');
     expect(JSON.parse((await run(f, ['info', '--json'])).out).workArea).toEqual({ x: 0, y: 28, width: 1280, height: 700 });
   });
+
+  it('lists examples as a table and as JSON', async () => {
+    const r = await run(f, ['examples']);
+    expect(r.code).toBe(0);
+    const lines = r.out.trim().split('\n');
+    expect(lines[0]).toMatch(/^ID\s+NAME\s+PORT\s+STATE\s+DESCRIPTION$/);
+    expect(lines.find((l) => l.startsWith('express'))).toMatch(/^express\s+Express\s+3000\s+-\s+A JSON API/);
+    expect(lines.find((l) => l.startsWith('pglite'))).toMatch(/^pglite\s+Postgres \(PGlite\)\s+-\s+-/);
+    const j = JSON.parse((await run(f, ['examples', '--json'])).out);
+    expect(j.map((e: { id: string }) => e.id)).toEqual(['vite-react', 'vite-react-ts', 'express', 'pglite']);
+  });
+
+  it('opens an example through the same runner as the Examples app', async () => {
+    const r = await run(f, ['examples', 'open', 'express']);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^Opened Express in ~\/Examples\/express: Terminal w\d+ runs "npm install && npm start"; the Browser opens when port 3000 answers\.$/m);
+    expect(f.examples.run('express')!.state).toBe('starting');
+    expect(f.written.has('/home/user/Examples/express/server.js')).toBe(true);
+  });
+
+  it('waits for the server with --wait and prints JSON with --json', async () => {
+    const c = commandContext(f, ['examples', 'open', 'express', '--wait', '--json']);
+    const done = createDesktopCommand(() => f.api)(c.ctx);
+    await new Promise((r) => setTimeout(r, 20));
+    f.ports.push(3000);
+    expect(await done).toBe(0);
+    expect(JSON.parse(c.stdout())).toMatchObject({ id: 'express', state: 'ready', url: 'localhost:3000' });
+    const again = await run(f, ['examples', 'open', 'express']);
+    expect(again.out).toMatch(/^Express is running at localhost:3000 \(Terminal w\d+, Browser w\d+, Code w\d+\)\.$/m);
+  });
+
+  it('stops waiting on Ctrl+C', async () => {
+    const stop = new AbortController();
+    const c = commandContext(f, ['examples', 'open', 'express', '--wait'], stop.signal);
+    const done = createDesktopCommand(() => f.api)(c.ctx);
+    stop.abort();
+    expect(await done).toBe(130);
+  });
+
+  it('says which example ids exist when one is wrong', async () => {
+    const r = await run(f, ['examples', 'open', 'nope']);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('no example "nope" (see: desktop examples)');
+    expect((await run(f, ['examples', 'open'])).code).toBe(2);
+    expect((await run(f, ['examples', 'frob'])).code).toBe(2);
+  });
 });

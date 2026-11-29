@@ -4,7 +4,7 @@
 // 2 for a usage mistake. Documented in docs/build/desktop.md.
 
 import type { Command, CommandContext } from '@lifo-sh/core';
-import { DesktopError, type AppInfo, type DesktopAPI, type DesktopEventName, type SnapPosition, type WindowInfo } from './types';
+import { DesktopError, type AppInfo, type DesktopAPI, type DesktopEventName, type ExampleInfo, type ExampleRun, type SnapPosition, type WindowInfo } from './types';
 import { parsePixels, parseSize } from './targets';
 
 export const DESKTOP_HELP = `desktop: control Lifo Desktop's windows and apps from the shell.
@@ -28,6 +28,15 @@ Apps and windows
                                    bottom-left, bottom-right, center or full
   title <win> <text>               set a window's title
   quit <app> [--force]             close all of an app's windows
+
+Examples
+  examples                         example projects you can run (React, Next.js,
+                                   Express, Expo, ...)
+  examples open <id> [--fresh] [--wait]
+                                   write it to ~/Examples/<id>, run it in a Terminal
+                                   and open the Browser next to it when its server is
+                                   up (--fresh rewrites its files, --wait returns once
+                                   the Browser is open)
 
 Desktop
   info                             screen size, work area, focused window
@@ -54,10 +63,11 @@ Examples
   desktop snap focused left && desktop snap terminal right
   desktop windows --json
   desktop notify --title Build "finished in 12s"
+  desktop examples open vite-react --wait
 `;
 
 const VALUE_FLAGS = new Set(['app', 'title', 'timeout', 'url', 'name', 'icon', 'size', 'html-file']);
-const BOOL_FLAGS = new Set(['json', 'all', 'force', 'pin', 'singleton', 'help']);
+const BOOL_FLAGS = new Set(['json', 'all', 'force', 'pin', 'singleton', 'help', 'fresh', 'wait']);
 
 export class UsageError extends Error {}
 
@@ -124,6 +134,25 @@ export function formatApps(apps: AppInfo[], bold = false): string {
     [['ID', 'NAME', 'WINDOWS', 'DOCK', 'OPENS'], ...apps.map((a) => [a.id, a.name, String(a.windows), a.pinned ? 'yes' : '', a.extensions.join(' ')])],
     bold,
   );
+}
+
+export function formatExamples(list: ExampleInfo[], bold = false): string {
+  if (!list.length) return 'No examples here.';
+  return table(
+    [['ID', 'NAME', 'PORT', 'STATE', 'DESCRIPTION'], ...list.map((e) => [e.id, e.name, e.port === null ? '-' : String(e.port), e.run?.state ?? '-', e.description])],
+    bold,
+  );
+}
+
+/** What `desktop examples open` says about a run. */
+export function describeRun(run: ExampleRun, info: ExampleInfo | null, home: string): string {
+  const where = run.folder.startsWith(home + '/') ? '~' + run.folder.slice(home.length) : run.folder;
+  const wins = [run.terminal && `Terminal ${run.terminal}`, run.browser && `Browser ${run.browser}`, run.code && `Code ${run.code}`].filter(Boolean).join(', ');
+  if (run.state === 'ready' && run.url) return `${run.name} is running at ${run.url} (${wins}).`;
+  if (run.state === 'stopped') return `${run.name} stopped (its Terminal closed).`;
+  const cmd = info ? ` runs "${info.command}"` : '';
+  const after = run.state === 'starting' && info?.port !== null && info?.port !== undefined ? `; the Browser opens when port ${info.port} answers` : '';
+  return `Opened ${run.name} in ${where}: Terminal ${run.terminal ?? '?'}${cmd}${after}.`;
 }
 
 function describeEvent(name: string, data: Record<string, unknown>): string {
@@ -353,6 +382,31 @@ export function createDesktopCommand(getApi: () => DesktopAPI): Command {
 
         case 'events':
           return await streamEvents(ctx, api, rest, json, out);
+
+        case 'examples':
+        case 'example': {
+          const [action, id] = rest;
+          if (!action || action === 'list' || action === 'ls') {
+            const list = api.examples.list();
+            out(json ? JSON.stringify(list, null, 2) : formatExamples(list, bold));
+            return 0;
+          }
+          if (action !== 'open' && action !== 'run') throw new UsageError('usage: desktop examples [open <id> [--fresh] [--wait]]');
+          if (!id) throw new UsageError('usage: desktop examples open <id> [--fresh] [--wait] (ids: desktop examples)');
+          const opening = api.examples.open(id, { fresh: flags.has('fresh'), wait: flags.has('wait') });
+          const aborted = new Promise<null>((resolve) => {
+            if (ctx.signal.aborted) resolve(null);
+            ctx.signal.addEventListener('abort', () => resolve(null), { once: true });
+          });
+          const run = await Promise.race([opening, aborted]);
+          if (!run) return 130;
+          out(json ? JSON.stringify(run, null, 2) : describeRun(run, api.examples.get(run.id), ctx.env.HOME || '/home/user'));
+          if (flags.has('wait') && run.state === 'stopped') {
+            err(`${run.name} stopped before its server answered`);
+            return 1;
+          }
+          return 0;
+        }
 
         default:
           throw new UsageError(`unknown command "${sub}" (see: desktop --help)`);

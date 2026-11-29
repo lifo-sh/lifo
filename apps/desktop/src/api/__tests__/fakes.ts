@@ -9,6 +9,21 @@ import { EventBus } from '../../core/EventBus';
 import { createDesktopAPI, type WindowLike, type WindowSystem } from '../DesktopAPI';
 import { appFromSpec } from '../webapp';
 import type { NotifyOptions, Rect } from '../types';
+import { ExampleRegistry, type TemplateModules } from '../../examples/registry';
+import { ExampleRunner } from '../../examples/runner';
+
+/** Stand-ins for two playground templates: vite-react and express (and nothing else). */
+export const FAKE_TEMPLATES: TemplateModules = {
+  '../../../playground/src/data/templates/vite-react.ts': async () => ({
+    viteReactAppFiles: (root: string, ts: boolean) => ({ [`${root}/package.json`]: '{"name":"app"}', [`${root}/src/App.${ts ? 'tsx' : 'jsx'}`]: 'export default 1' }),
+  }),
+  '../../../playground/src/data/templates/express.ts': async () => ({
+    expressAppFiles: (root: string) => ({ [`${root}/package.json`]: '{"name":"api"}', [`${root}/server.js`]: 'listen(3000)' }),
+  }),
+  '../../../playground/src/data/templates/pglite.ts': async () => ({
+    pgliteFiles: (root: string) => ({ [`${root}/package.json`]: '{}', [`${root}/test.mjs`]: 'query()' }),
+  }),
+};
 
 type FakeWindow = WindowLike & { refuseClose?: boolean };
 
@@ -113,6 +128,7 @@ export function fakeDesktop() {
     app('terminal', 'Terminal'),
     app('browser', 'Browser', { extensions: ['.html', '.htm'] }),
     app('firefox', 'Firefox', { singleton: true }),
+    app('code', 'Code', { singleton: true, extensions: ['.js', '.jsx'] }),
     app('textedit', 'TextEdit', { extensions: ['.txt', '.md'] }),
     app('settings', 'System Settings', { singleton: true }),
     app('about', 'About This Box', { singleton: true, hidden: true }),
@@ -128,6 +144,12 @@ export function fakeDesktop() {
   const menus: string[] = [];
   const pinned = ['finder', 'terminal', 'browser', 'firefox', 'textedit'];
   let webApp = 'firefox';
+  /** The box's files (path -> text) and listening ports, for the example runner. */
+  const written = new Map<string, string>();
+  const dirs = new Set<string>();
+  const ports: number[] = [];
+  const typed: [string, string, Record<string, string> | undefined][] = [];
+  const placed: [string, Rect][] = [];
 
   const launch = (appId: string, arg?: string) => {
     launches.push([appId, arg]);
@@ -143,6 +165,34 @@ export function fakeDesktop() {
     bus.emit('app:launch', { appId });
     return wm.open(appId, def.name);
   };
+
+  const examples = new ExampleRunner({
+    registry: new ExampleRegistry(FAKE_TEMPLATES),
+    home: '/home/user',
+    vfs: {
+      exists: (p) => written.has(p) || dirs.has(p),
+      mkdir: (p) => void dirs.add(p),
+      writeFile: (p, t) => void written.set(p, t),
+    },
+    ports: () => [...ports],
+    answers: async () => {},
+    launch: (appId, arg) => launch(appId, arg),
+    runInTerminal: (windowId, command, env) => {
+      typed.push([windowId, command, env]);
+      return true;
+    },
+    isOpen: (id) => !!wm.getWindow(id),
+    focus: (id) => wm.focusWindow(id),
+    close: (id) => wm.closeWindow(id, true),
+    place: (id, r) => {
+      placed.push([id, r]);
+      wm.setWindowBounds(id, r);
+    },
+    area: () => wm.area(),
+    compact: () => false,
+    onWindowClose: (fn) => bus.on('window:close', ({ windowId }) => fn(windowId)),
+    pollMs: 5,
+  });
 
   const api = createDesktopAPI({
     wm,
@@ -169,6 +219,7 @@ export function fakeDesktop() {
     },
     theme: () => 'dark',
     screen: () => ({ width: 1280, height: 812 }),
+    examples,
   });
 
   return {
@@ -183,6 +234,11 @@ export function fakeDesktop() {
     notes,
     menus,
     pinned,
+    examples,
+    written,
+    ports,
+    typed,
+    placed,
     setWebApp: (id: string) => (webApp = id),
   };
 }

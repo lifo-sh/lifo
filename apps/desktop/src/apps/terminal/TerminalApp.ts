@@ -47,6 +47,8 @@ interface Tab {
   pane: HTMLElement;
   term: TabTerminal;
   shell: Shell | null;
+  /** Resolves once the tab's shell is up (it starts asynchronously). */
+  started: Promise<Shell>;
   button: HTMLElement;
 }
 
@@ -87,16 +89,30 @@ class TerminalInstance implements AppInstance {
     const id = nextTab++;
     const button = h('div', { class: 'lf-tab', role: 'tab' }, h('span', { class: 'lf-tab-label' }, 'Terminal'), h('button', { class: 'lf-tab-close', 'aria-label': 'Close tab', onclick: (e: Event) => (e.stopPropagation(), this.closeTab(tab)) }, '×'));
     button.addEventListener('click', () => this.activate(tab));
-    const tab: Tab = { id, pane, term, shell: null, button };
+    const started = this.ctx.box.newShell(term, cwd);
+    const tab: Tab = { id, pane, term, shell: null, started, button };
     this.tabs.push(tab);
     this.tabBar.append(button);
     this.activate(tab);
-    void this.ctx.box.newShell(term, cwd).then((shell) => {
+    void started.then((shell) => {
       tab.shell = shell;
       this.updateTitle();
       if (command) setTimeout(() => term.type(command + '\r'), 50);
     });
     this.renderTabs();
+  }
+
+  /**
+   * Type a command into the active tab's shell, as if the user did, once the shell is up. `env`
+   * is set in that shell first (it stays set for the tab, like an export).
+   */
+  run(command: string, env: Record<string, string> = {}): void {
+    const tab = this.active;
+    if (!tab) return;
+    void tab.started.then((shell) => {
+      Object.assign(shell.getEnv(), env);
+      setTimeout(() => tab.term.type(command + '\r'), 50);
+    });
   }
 
   private activate(tab: Tab): void {
@@ -203,6 +219,13 @@ class TerminalInstance implements AppInstance {
 }
 
 export const newTerminalTab = TerminalInstance.newTabIn;
+
+/** Run a command in a Terminal window's active tab (the Examples app uses this); false when `inst` isn't a Terminal. */
+export function runInTerminal(inst: AppInstance | null, command: string, env?: Record<string, string>): boolean {
+  if (!(inst instanceof TerminalInstance)) return false;
+  inst.run(command, env);
+  return true;
+}
 
 export const terminalDefinition: AppDefinition = {
   id: 'terminal',

@@ -23,7 +23,9 @@ import { installShortcuts } from './core/shortcuts';
 import { h, download, pickFile, confirmDialog, infoDialog, type MenuEntry } from './core/ui';
 import { LIFO_MARK } from './icons';
 import { registerBuiltinApps, PINNED } from './apps/index';
-import { newTerminalTab } from './apps/terminal/TerminalApp';
+import { newTerminalTab, runInTerminal } from './apps/terminal/TerminalApp';
+import { ExampleRegistry } from './examples/registry';
+import { ExampleRunner } from './examples/runner';
 import type { AppContext, MenuCategory } from './types';
 import { finderDefinition } from './apps/finder/FinderApp';
 import { FirefoxInstance } from './apps/firefox/FirefoxApp';
@@ -311,6 +313,27 @@ async function boot() {
   // ─── The public API, on the page and in the shell ───
 
   const notifications = new Notifications(root, bus, (appId) => registry.get(appId));
+  const examples = new ExampleRunner({
+    registry: new ExampleRegistry(),
+    home: HOME,
+    vfs: box.vfs,
+    ports: () => box.ports(),
+    // "Answers": a request to the server comes back (Vite's first page, Next's first compile), or 30 s pass.
+    answers: (port, path) => box.sandbox.fetch(`http://localhost:${port}${path}`, { timeout: 30000 }).then(
+      () => undefined,
+      () => undefined,
+    ),
+    launch: (appId, arg) => ctx.launch(appId, arg),
+    runInTerminal: (id, command, env) => runInTerminal(wm.getWindow(id)?.appInstance ?? null, command, env),
+    isOpen: (id) => !!wm.getWindow(id),
+    focus: (id) => wm.focusWindow(id),
+    close: (id) => wm.closeWindow(id, true),
+    place: (id, r) => wm.setWindowBounds(id, r),
+    area: () => wm.area(),
+    compact: () => wm.compact(),
+    onWindowClose: (fn) => bus.on('window:close', ({ windowId }) => fn(windowId)),
+  });
+  examples.onChange((run) => bus.emit('example:change', { id: run.id, state: run.state, port: run.port }));
   api = createDesktopAPI({
     wm,
     registry,
@@ -336,6 +359,7 @@ async function boot() {
     },
     theme: () => settings.theme(),
     screen: () => ({ width: window.innerWidth, height: window.innerHeight }),
+    examples,
   });
 
   box.registry.register('desktop', createDesktopCommand(() => api));
@@ -346,7 +370,7 @@ async function boot() {
   const w = window as unknown as { lifo?: Record<string, unknown>; __lifoDesktop?: unknown };
   w.lifo = { ...(w.lifo ?? {}), desktop: api };
   // Exposed for debugging in development, and for tests that drive the desktop.
-  w.__lifoDesktop = { box, wm, registry, ctx, settings, api, wallpapers: WALLPAPERS.map((x) => x.id) };
+  w.__lifoDesktop = { box, wm, registry, ctx, settings, api, examples, wallpapers: WALLPAPERS.map((x) => x.id) };
 
   progress(100);
   await new Promise((r) => setTimeout(r, 250));
