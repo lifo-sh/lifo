@@ -225,7 +225,12 @@ function makeZlibClass(name: string, kind: EngineKind | null): (opts?: ZlibOptio
           this._engine.push(bytes, true);
         } else {
           if (bytes.length > 0) this._engine.push(bytes, false);
-          if ((flushFlag === Z_SYNC_FLUSH || flushFlag === Z_FULL_FLUSH) && this._engine.flush) this._engine.flush(true);
+          // fflate's own byte-aligning flush, flush(true), writes its empty stored block at the wrong
+          // bit offset (it passes the packed partial-byte state, not just the bit position), so a
+          // stream flushed more than once can't be inflated ("invalid stored block lengths"; the
+          // `compression` middleware flushes after every chunk). flush(false) emits every finished
+          // block and holds back at most part of a byte until the next output, like Z_PARTIAL_FLUSH.
+          if ((flushFlag === Z_SYNC_FLUSH || flushFlag === Z_FULL_FLUSH) && this._engine.flush) this._engine.flush(false);
         }
       } catch (e) {
         this._pending = [];
