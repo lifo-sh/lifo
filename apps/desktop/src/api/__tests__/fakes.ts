@@ -8,7 +8,7 @@ import { AppRegistry } from '../../core/AppRegistry';
 import { EventBus } from '../../core/EventBus';
 import { createDesktopAPI, type WindowLike, type WindowSystem } from '../DesktopAPI';
 import { appFromSpec } from '../webapp';
-import type { NotifyOptions, Rect } from '../types';
+import { DesktopError, type NotifyOptions, type Rect } from '../types';
 import { ExampleRegistry, type TemplateModules } from '../../examples/registry';
 import { ExampleRunner } from '../../examples/runner';
 
@@ -145,6 +145,7 @@ export function fakeDesktop() {
   const pinned = ['finder', 'terminal', 'browser', 'firefox', 'textedit'];
   let webApp = 'firefox';
   const loginItems: Record<string, boolean> = {};
+  const installs: string[] = [];
   /** The box's files (path -> text) and listening ports, for the example runner. */
   const written = new Map<string, string>();
   const dirs = new Set<string>();
@@ -220,6 +221,23 @@ export function fakeDesktop() {
     },
     theme: () => 'dark',
     screen: () => ({ width: 1280, height: 812 }),
+    packages: {
+      // Stands in for src/core/packages.ts (tested on its own): "lifo-app-<id>" installs app <id>.
+      install: async (spec) => {
+        const id = spec.replace(/^.*lifo-app-/, '').replace(/@.*$/, '');
+        if (!/^[a-z]+$/.test(id)) throw new DesktopError('not_found', `npm install -g ${spec} failed: 404`);
+        const def = app(id, id[0].toUpperCase() + id.slice(1), {
+          source: 'installed',
+          packageDir: `/usr/lib/node_modules/lifo-app-${id}`,
+          schemes: [id],
+          manifest: { package: `lifo-app-${id}`, version: '1.0.0' } as AppDefinition['manifest'],
+        });
+        registry.register(def);
+        installs.push(spec);
+        return def;
+      },
+      uninstall: async (id) => registry.unregister(id),
+    },
     startup: {
       get: (def) => loginItems[def.id] ?? !!def.launchAtStartup,
       set: (id, on) => void (loginItems[id] = on),
@@ -240,6 +258,7 @@ export function fakeDesktop() {
     menus,
     pinned,
     examples,
+    installs,
     written,
     ports,
     typed,

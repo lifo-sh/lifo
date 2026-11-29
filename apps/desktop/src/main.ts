@@ -22,7 +22,9 @@ import { Settings, WALLPAPERS } from './core/settings';
 import { installShortcuts } from './core/shortcuts';
 import { h, download, pickFile, confirmDialog, infoDialog, type MenuEntry } from './core/ui';
 import { LIFO_MARK } from './icons';
-import { registerBuiltinApps, registerBundledCommands, PINNED } from './apps/index';
+import { registerBuiltinApps, registerBundledCommands, PINNED, BUNDLED_APPS } from './apps/index';
+import { AppPackages } from './core/packages';
+import { createLifoCommand } from '@lifo-sh/core';
 import { newTerminalTab, runInTerminal } from './apps/terminal/TerminalApp';
 import { ExampleRegistry } from './examples/registry';
 import { ExampleRunner } from './examples/runner';
@@ -30,6 +32,7 @@ import type { AppContext, MenuCategory } from './types';
 import { firefoxSupport } from './apps/firefox/support';
 import { Notifications } from './core/Notifications';
 import { createDesktopAPI, createDesktopCommand, appFromSpec, createPanel, type DesktopAPI, type MenuItemSpec } from './api';
+import { contentInstance } from './api/webapp';
 
 let esbuildWarm: Promise<void> | null = null;
 
@@ -326,6 +329,27 @@ async function boot() {
   // ─── The public API, on the page and in the shell ───
 
   const notifications = new Notifications(root, bus, (appId) => registry.get(appId));
+  // App packages in the box: installed apps, /Applications (src/core/packages.ts).
+  const packages = new AppPackages({
+    vfs: box.vfs,
+    registry,
+    bus,
+    pinned,
+    importModule: async (source) => {
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      try {
+        return await import(/* @vite-ignore */ url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    },
+    fileUrl: (bytes, type) => URL.createObjectURL(new Blob([bytes as BlobPart], { type })),
+    run: (line, cwd) => box.sandbox.commands.run(line, { cwd }).then((r) => ({ exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr })),
+    registerCommand: (name, file) => box.registry.register(name, createLifoCommand(file, box.vfs)),
+    unregisterCommand: (name) => box.registry.unregister(name),
+    quit: (id) => wm.quitApp(id, true),
+    contentInstance,
+  });
   const examples = new ExampleRunner({
     registry: new ExampleRegistry(),
     home: HOME,
@@ -373,6 +397,7 @@ async function boot() {
     },
     theme: () => settings.theme(),
     screen: () => ({ width: window.innerWidth, height: window.innerHeight }),
+    packages,
     startup: {
       get: (def) => settings.opensAtLogin(def.id, !!def.launchAtStartup),
       set: (id, on) => settings.setOpensAtLogin(id, on),
@@ -394,6 +419,14 @@ async function boot() {
   await new Promise((r) => setTimeout(r, 250));
   splash.classList.add('fade-out');
   setTimeout(() => splash.remove(), 500);
+
+  // The apps in /Applications, and the ones installed into the box (before the login items, so
+  // an installed app can open at startup too); then watch for npm installs from a Terminal.
+  packages.syncBundled(BUNDLED_APPS, (url) => fetch(url).then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)));
+  const found = await packages.scan().catch((e) => ({ errors: [String(e)] }));
+  for (const err of found.errors) console.warn('[desktop] an installed app could not load:', err);
+  packages.watch();
+  w.__lifoDesktop = { ...(w.__lifoDesktop as object), packages };
 
   // Login items: the apps that open at startup, in registry order (Finder first, so the last
   // one, Examples by default, is in front).

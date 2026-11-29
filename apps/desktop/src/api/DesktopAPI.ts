@@ -71,6 +71,8 @@ export interface DesktopDeps {
   addMenu(menu: { label: string; items: MenuItemSpec[] }): () => void;
   theme(): 'dark' | 'light';
   screen(): { width: number; height: number };
+  /** App packages in the box (src/core/packages.ts). */
+  packages: { install(spec: string): Promise<AppDefinition>; uninstall(appId: string): Promise<boolean> };
   /** Login items: whether an app opens at startup (the person's choice, else its default), and changing it. */
   startup: { get(def: AppDefinition): boolean; set(appId: string, on: boolean): void };
   /** The example runner (src/examples/runner.ts). */
@@ -142,6 +144,9 @@ export function createDesktopAPI(d: DesktopDeps): DesktopAPI {
     singleton: !!def.singleton,
     hidden: !!def.hidden,
     builtin: registry.isBuiltin(def.id),
+    source: def.source ?? (registry.isBuiltin(def.id) ? 'builtin' : 'session'),
+    package: def.manifest?.package ?? null,
+    version: def.manifest?.version ?? null,
     pinned: d.pinned.includes(def.id),
     launchAtStartup: d.startup.get(def),
     windows: wm.getWindowsByApp(def.id).length,
@@ -334,6 +339,17 @@ export function createDesktopAPI(d: DesktopDeps): DesktopAPI {
         if (!def) throw notFound(`no app "${appId}"`);
         return wm.quitApp(def.id, !!opts.force);
       },
+      async install(spec) {
+        if (typeof spec !== 'string' || !spec.trim()) throw invalid('install what? An npm package name or a folder in the box');
+        return appInfo(await d.packages.install(spec.trim()));
+      },
+      async uninstall(appId) {
+        const def = findApp(appId ?? '');
+        if (!def) throw notFound(`no app "${appId}" (see: desktop apps)`);
+        if (registry.isBuiltin(def.id)) throw new DesktopError('refused', `"${def.id}" comes with the desktop and can't be uninstalled`);
+        if (def.source === 'installed') return d.packages.uninstall(def.id);
+        return api.apps.unregister(def.id);
+      },
       setLaunchAtStartup(appId, on) {
         const def = findApp(appId ?? '');
         if (!def) throw notFound(`no app "${appId}"`);
@@ -355,6 +371,9 @@ export function createDesktopAPI(d: DesktopDeps): DesktopAPI {
         if (!w) throw notFound(`no app opens ${path}`);
         return info(w);
       }
+      const scheme = t.match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
+      const schemeApp = scheme && !['http', 'https', 'file'].includes(scheme) ? registry.getAll().find((a) => a.schemes?.includes(scheme)) : undefined;
+      if (schemeApp) return launched(d.launch(schemeApp.id, t), schemeApp.id);
       const url = parseUrlTarget(t);
       if (url?.kind === 'box') return launched(d.launch('browser', url.text), 'browser');
       if (url?.kind === 'web') {

@@ -45,6 +45,9 @@ Desktop
   dock                             apps pinned to the Dock
   dock pin <app> [position]        pin an app (position 0 is first)
   dock unpin <app>                 unpin it
+  install <npm-package|folder>      install an app package (package.json with lifo.app):
+                                   from npm, or a folder in the box; lasts across reloads
+  uninstall <app>                  remove an installed app (or one you registered)
   register <id> --url <url> [--name <n>] [--icon <svg-file|emoji>] [--size WxH] [--pin]
   register <id> --html-file <file> ...
                                    add an app for this session; --url can be a box
@@ -64,6 +67,7 @@ Examples
   desktop windows --json
   desktop notify --title Build "finished in 12s"
   desktop examples open vite-react --wait
+  desktop install lifo-app-clock && desktop open clock
 `;
 
 const VALUE_FLAGS = new Set(['app', 'title', 'timeout', 'url', 'name', 'icon', 'size', 'html-file']);
@@ -131,7 +135,7 @@ export function formatWindows(wins: WindowInfo[], bold = false): string {
 
 export function formatApps(apps: AppInfo[], bold = false): string {
   return table(
-    [['ID', 'NAME', 'WINDOWS', 'DOCK', 'OPENS'], ...apps.map((a) => [a.id, a.name, String(a.windows), a.pinned ? 'yes' : '', a.extensions.join(' ')])],
+    [['ID', 'NAME', 'WINDOWS', 'DOCK', 'SOURCE', 'OPENS'], ...apps.map((a) => [a.id, a.name, String(a.windows), a.pinned ? 'yes' : '', a.source === 'installed' ? `${a.package}@${a.version}` : a.source, a.extensions.join(' ')])],
     bold,
   );
 }
@@ -366,6 +370,27 @@ export function createDesktopCommand(getApi: () => DesktopAPI): Command {
           }
           const info = api.apps.register({ id, name: flag('name') ?? id, url, html, icon, size, pin: flags.has('pin'), singleton: flags.has('singleton') });
           out(json ? JSON.stringify(info, null, 2) : `registered ${info.id} (${info.name}); open it with: desktop open ${info.id}`);
+          return 0;
+        }
+
+        case 'install': {
+          need(1, 'install <npm-package|folder>');
+          const spec = /^(\.{1,2}(\/|$)|~(\/|$)|\/)/.test(rest[0]) ? absolute(ctx, rest[0]) : rest[0];
+          if (!json) ctx.stderr.write(`installing ${spec}...\n`);
+          const info = await api.apps.install(spec);
+          out(json ? JSON.stringify(info, null, 2) : `installed ${info.name} (${info.id}) ${info.version} from ${info.package}; open it with: desktop open ${info.id}`);
+          return 0;
+        }
+
+        case 'uninstall':
+        case 'remove': {
+          need(1, 'uninstall <app>');
+          const removed = await api.apps.uninstall(rest[0]);
+          if (!removed) {
+            err(`${rest[0]} is not installed`);
+            return 1;
+          }
+          out(json ? JSON.stringify({ appId: rest[0], uninstalled: true }) : `uninstalled ${rest[0]}`);
           return 0;
         }
 

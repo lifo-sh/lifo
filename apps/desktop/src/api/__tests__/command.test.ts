@@ -56,8 +56,8 @@ describe('desktop command', () => {
 
   it('lists apps', async () => {
     const r = await run(f, ['apps']);
-    expect(r.out).toMatch(/^ID\s+NAME\s+WINDOWS\s+DOCK\s+OPENS/);
-    expect(r.out).toMatch(/textedit\s+TextEdit\s+0\s+yes\s+\.txt \.md/);
+    expect(r.out).toMatch(/^ID\s+NAME\s+WINDOWS\s+DOCK\s+SOURCE\s+OPENS/);
+    expect(r.out).toMatch(/textedit\s+TextEdit\s+0\s+yes\s+builtin\s+\.txt \.md/);
     expect(r.out).not.toContain('about');
     expect((await run(f, ['apps', '--all'])).out).toContain('about');
   });
@@ -235,5 +235,31 @@ describe('desktop command', () => {
     expect(r.err).toContain('no example "nope" (see: desktop examples)');
     expect((await run(f, ['examples', 'open'])).code).toBe(2);
     expect((await run(f, ['examples', 'frob'])).code).toBe(2);
+  });
+
+  it('installs and uninstalls an app package', async () => {
+    const r = await run(f, ['install', 'lifo-app-clock']);
+    expect(r.code).toBe(0);
+    expect(r.out).toBe('installed Clock (clock) 1.0.0 from lifo-app-clock; open it with: desktop open clock\n');
+    expect((await run(f, ['apps'])).out).toMatch(/clock\s+Clock\s+0\s+lifo-app-clock@1\.0\.0/);
+    expect(JSON.parse((await run(f, ['install', 'lifo-app-timer', '--json'])).out)).toMatchObject({ id: 'timer', source: 'installed', package: 'lifo-app-timer', version: '1.0.0' });
+    // A path is made absolute, from the shell's folder.
+    await run(f, ['install', './apps/lifo-app-notes']);
+    expect(f.installs.at(-1)).toBe('/home/user/apps/lifo-app-notes');
+    expect((await run(f, ['uninstall', 'clock'])).out).toBe('uninstalled clock\n');
+    expect(f.registry.get('clock')).toBeUndefined();
+    expect((await run(f, ['uninstall', 'clock'])).code).toBe(1);
+    const builtin = await run(f, ['uninstall', 'finder']);
+    expect(builtin.code).toBe(1);
+    expect(builtin.err).toContain("comes with the desktop and can't be uninstalled");
+    expect((await run(f, ['install', 'Not A Package!'])).code).toBe(1);
+    expect((await run(f, ['install'])).code).toBe(2);
+  });
+
+  it('opens a URL scheme with the app that declares it', async () => {
+    await run(f, ['install', 'lifo-app-clock']);
+    const r = await run(f, ['open', 'clock://alarm/7', '--json']);
+    expect(JSON.parse(r.out).appId).toBe('clock');
+    expect(f.launches.at(-1)).toEqual(['clock', 'clock://alarm/7']);
   });
 });
