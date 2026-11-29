@@ -18,6 +18,7 @@ const PythonExample = lazy(() => import('@/examples/python'));
 const ViteReactExample = lazy(() => import('@/examples/vite-react'));
 const ViteReactTsExample = lazy(() => import('@/examples/vite-react-ts'));
 const NextAppExample = lazy(() => import('@/examples/next-app'));
+const ClaudeCodeExample = lazy(() => import('@/examples/claude-code'));
 const CreateNextAppExample = lazy(() => import('@/examples/create-next-app'));
 const StaticAssetsExample = lazy(() => import('@/examples/static-assets'));
 const TanStackStartExample = lazy(() => import('@/examples/tanstack-start'));
@@ -59,6 +60,7 @@ export const examples: ExampleConfig[] = [
   { id: 'explorer', label: 'File Explorer', group: 'Examples', Component: ExplorerExample },
   { id: 'npm', label: 'npm', group: 'Examples', Component: NpmExample },
   { id: 'bun', label: 'Bun', group: 'Examples', Component: BunExample },
+  { id: 'claude-code', label: 'Claude Code', group: 'Examples', Component: ClaudeCodeExample },
   { id: 'cli', label: 'CLI (Node.js)', group: 'Examples', hideCode: true, Component: CliExample },
   // ── Real-World Stacks ──
   { id: 'create-vite', label: 'create-vite (1:1)', group: 'Real-World Stacks', subgroup: 'Frontend', Component: CreateViteExample },

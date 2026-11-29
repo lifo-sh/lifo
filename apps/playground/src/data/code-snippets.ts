@@ -428,6 +428,21 @@ const CODE_BUN = `\
 <span class="code-comment"># bun init, bun create next-app (it runs bun install).</span>
 <span class="code-comment"># Not yet: Bun.serve, bun:sqlite, bun test, bun build.</span>`;
 
+const CODE_CLAUDE_CODE = `\
+<span class="code-comment"># Claude Code 2.1.112, its last JavaScript release</span>
+<span class="code-comment"># (later ones ship native binaries only).</span>
+<span class="code-fn">npm</span> i -g @anthropic-ai/claude-code@2.1.112
+
+<span class="code-comment"># With your key: the TUI, the Bash tool and file edits</span>
+<span class="code-comment"># all run in this box, in your browser.</span>
+<span class="code-fn">export</span> ANTHROPIC_API_KEY=sk-ant-...
+<span class="code-fn">claude</span>
+
+<span class="code-comment"># No key: a stand-in API in the box asks Claude Code to</span>
+<span class="code-comment"># run one command and reports what it printed.</span>
+<span class="code-fn">node</span> mock-api.mjs &
+ANTHROPIC_BASE_URL=http://127.0.0.1:4517 ANTHROPIC_API_KEY=sk-ant-mock <span class="code-fn">claude</span> -p <span class="code-string">"run the command"</span>`;
+
 const CODE_CREATE_VITE = `\
 <span class="code-comment"># Prove it's the real Vite: scaffold an untouched app</span>
 <span class="code-comment"># with create-vite and run it 1:1, its own vite.config,</span>
@@ -782,6 +797,7 @@ export const codeSnippets: Record<string, string> = {
 	'vite-react': CODE_VITE_REACT,
 	'vite-react-ts': CODE_VITE_REACT_TS,
 	bun: CODE_BUN,
+	'claude-code': CODE_CLAUDE_CODE,
 	'create-vite': CODE_CREATE_VITE,
 	'create-next-app': CODE_CREATE_NEXT_APP,
 	'next-app': CODE_NEXT_APP,
