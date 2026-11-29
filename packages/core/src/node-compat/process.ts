@@ -205,7 +205,7 @@ export class ProcessExitError extends Error {
  * call clearLine/cursorTo/moveCursor; we emit the matching ANSI so they render in
  * xterm instead of throwing "clearLine is not a function".
  */
-function makeTtyStream(write: (data: string) => void, fd: number, isTTY: boolean) {
+function makeTtyStream(write: (data: string) => void, fd: number, isTTY: boolean, size: () => { columns: number; rows: number } = () => ({ columns: 80, rows: 24 })) {
   const cb = (maybeCb: unknown) => { if (typeof maybeCb === 'function') (maybeCb as () => void)(); };
   return {
     // Strings, Buffers and Uint8Arrays, as Node's (Next.js forwards its server's output as Buffers).
@@ -220,8 +220,10 @@ function makeTtyStream(write: (data: string) => void, fd: number, isTTY: boolean
     // orphan (code 129) when it's false: it was missing, so it read as false.
     writable: true,
     bytesWritten: 0,
-    columns: 80,
-    rows: 24,
+    // The terminal's size, from the COLUMNS and LINES the shell sets for each command. Fixed at
+    // 80x24, a TUI (Claude Code, Ink apps) laid itself out for that, whatever the real terminal.
+    get columns() { return size().columns; },
+    get rows() { return size().rows; },
     // -1 → to line start, 1 → to line end, 0/default → entire line
     clearLine: (dir: number, done?: unknown) => { write(dir < 0 ? '\x1b[1K' : dir > 0 ? '\x1b[0K' : '\x1b[2K'); cb(done); return true; },
     clearScreenDown: (done?: unknown) => { write('\x1b[0J'); cb(done); return true; },
@@ -236,8 +238,9 @@ function makeTtyStream(write: (data: string) => void, fd: number, isTTY: boolean
       if (dy > 0) s += `\x1b[${dy}B`; else if (dy < 0) s += `\x1b[${-dy}A`;
       if (s) write(s); cb(done); return true;
     },
-    getColorDepth: () => (isTTY ? 8 : 1),
-    hasColors: () => isTTY,
+    // The box's terminal (xterm.js) shows 24-bit color.
+    getColorDepth: () => (isTTY ? 24 : 1),
+    hasColors: (count?: number) => isTTY && (count === undefined || count <= 2 ** 24),
     getWindowSize: () => [80, 24],
     // No events ever fire ('resize' included), but listeners must still attach and detach:
     // clack calls output.off('resize', ...) when a prompt is answered.
@@ -280,6 +283,10 @@ export interface ProcessOptions {
 
 export function createProcess(opts: ProcessOptions) {
   const startTime = Date.now();
+  const terminalSize = () => ({
+    columns: Number(opts.env?.COLUMNS) > 0 ? Number(opts.env.COLUMNS) : 80,
+    rows: Number(opts.env?.LINES) > 0 ? Number(opts.env.LINES) : 24,
+  });
   const listeners: Record<string, Array<(...args: unknown[]) => void>> = {};
   const onceWrapper = (event: string, fn: (...args: unknown[]) => void) => {
     const wrapped = Object.assign((...args: unknown[]) => {
@@ -315,8 +322,8 @@ export function createProcess(opts: ProcessOptions) {
     // on — matching how the command behaves in a real terminal. That also means
     // libraries like ora will call tty.WriteStream cursor methods, so we provide
     // them (emitting real ANSI so spinners/menus render in xterm).
-    stdout: makeTtyStream((d) => opts.stdout.write(d), 1, !!opts.interactive),
-    stderr: makeTtyStream((d) => opts.stderr.write(d), 2, !!opts.interactive),
+    stdout: makeTtyStream((d) => opts.stdout.write(d), 1, !!opts.interactive, terminalSize),
+    stderr: makeTtyStream((d) => opts.stderr.write(d), 2, !!opts.interactive, terminalSize),
     stdin: opts.stdin ?? {
       isTTY: false,
       isRaw: false,

@@ -113,6 +113,8 @@ export interface NodeContext {
   activity?: ActivityTracker;
   /** This run's timers, counted in `activity`. `require('timers')` returns these. */
   timers?: NodeTimers;
+  /** The run is attached to the terminal: tty.isatty(0/1/2) is true, as in a real shell. */
+  interactive?: boolean;
 }
 
 export function createModuleMap(ctx: NodeContext): Record<string, () => unknown> {
@@ -356,7 +358,16 @@ export function createModuleMap(ctx: NodeContext): Record<string, () => unknown>
     crypto: () => mutableModule(cryptoModule),
     zlib: () => mutableModule(zlibModule),
     string_decoder: () => mutableModule(stringDecoderModule),
-    tty: () => mutableModule(ttyModule),
+    tty: () => {
+      // On a terminal, fds 0-2 are TTYs: color libraries (chalk's supports-color) decide from
+      // tty.isatty(1), and turned colors off when it was always false (Claude Code lost its orange).
+      const tty = mutableModule(ttyModule) as Record<string, unknown>;
+      const isatty = (fd: number) => !!ctx.interactive && (fd === 0 || fd === 1 || fd === 2);
+      tty.isatty = isatty;
+      // `import tty from 'node:tty'` reads the default export (chalk's supports-color does).
+      tty.default = { ...(tty.default as Record<string, unknown>), isatty };
+      return tty;
+    },
     dns: () => mutableModule(dnsModule),
     'dns/promises': () => dnsModule.promises,
     dgram: () => mutableModule(dgramModule),

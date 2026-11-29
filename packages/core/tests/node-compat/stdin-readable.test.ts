@@ -35,3 +35,20 @@ describe('process.stdout and stderr', () => {
 	});
 });
 
+describe('a terminal, as programs see it', () => {
+	it('reports a TTY, its size and 24-bit color on an interactive run', async () => {
+		const { createModuleMap } = await import('../../src/node-compat/index.js');
+		const { createProcess } = await import('../../src/node-compat/process.js');
+		const { VFS } = await import('../../src/kernel/vfs/index.js');
+		const out = { write() {} };
+		const map = createModuleMap({ vfs: new VFS(), cwd: '/', env: {}, stdout: out, stderr: out, argv: [], interactive: true } as never);
+		const tty = map.tty() as { isatty(fd: number): boolean; default: { isatty(fd: number): boolean } };
+		// chalk's supports-color reads tty.isatty(1), through the default export
+		expect([tty.isatty(1), tty.default.isatty(1), tty.isatty(5)]).toEqual([true, true, false]);
+		const proc = createProcess({ argv: [], env: { COLUMNS: '141', LINES: '43' }, cwd: '/', stdout: out, stderr: out, interactive: true } as never) as unknown as { stdout: { columns: number; rows: number; getColorDepth(): number } };
+		expect([proc.stdout.columns, proc.stdout.rows, proc.stdout.getColorDepth()]).toEqual([141, 43, 24]);
+		const off = createModuleMap({ vfs: new VFS(), cwd: '/', env: {}, stdout: out, stderr: out, argv: [] } as never).tty() as { isatty(fd: number): boolean };
+		expect(off.isatty(1)).toBe(false);
+	});
+});
+

@@ -1496,6 +1496,7 @@ function createNodeRun(
 		const ipcHoldsRun = () => !!ipc && ipc.connected &&
 			(runProcess.listenerCount('message') + runProcess.listenerCount('disconnect')) > 0;
 
+		nodeCtx.interactive = interactive;
 		const moduleMap = createModuleMap(nodeCtx);
 		moduleMap.process = () => runProcess;
 		const moduleCache = new Map<string, unknown>();

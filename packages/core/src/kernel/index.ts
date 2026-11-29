@@ -216,6 +216,8 @@ export class Kernel {
 			SHELL: '/bin/sh',
 			PATH: '/usr/bin:/bin',
 			TERM: 'xterm-256color',
+			// The terminal (xterm.js) shows 24-bit color; color libraries look for this.
+			COLORTERM: 'truecolor',
 			PWD: '/home/user',
 		};
 	}
