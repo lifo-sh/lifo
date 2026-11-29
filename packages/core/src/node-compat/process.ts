@@ -216,6 +216,9 @@ function makeTtyStream(write: (data: string) => void, fd: number, isTTY: boolean
     },
     isTTY,
     fd,
+    // Open for writing, as Node's are. Claude Code checks this every 30 s and exits as an
+    // orphan (code 129) when it's false: it was missing, so it read as false.
+    writable: true,
     bytesWritten: 0,
     columns: 80,
     rows: 24,

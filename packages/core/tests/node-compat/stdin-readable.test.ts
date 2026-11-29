@@ -25,3 +25,13 @@ describe("process.stdin in paused mode ('readable' + read())", () => {
 		expect(stdin.isReadingRaw()).toBe(false);
 	});
 });
+
+describe('process.stdout and stderr', () => {
+	it('are writable, as in Node (Claude Code exits as an orphan when stdout.writable is false)', async () => {
+		const { Sandbox } = await import('../../src/sandbox/Sandbox.js');
+		const sb = await Sandbox.create({ persist: false });
+		const r = await sb.commands.run(`node -e "console.log(process.stdout.writable, process.stderr.writable, process.stdin.readable)"`, { timeout: 20000 });
+		expect(r.stdout.trim()).toBe('true true true');
+	});
+});
+
