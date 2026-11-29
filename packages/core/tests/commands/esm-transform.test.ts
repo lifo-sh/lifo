@@ -133,4 +133,20 @@ describe('transformEsmToCjs: wrapper-parameter names (Vite 8, oxc-parser)', () =
 		expect(out).toContain("'Severity'");
 		expect(() => new Function('exports', 'require', 'module', out)).not.toThrow();
 	});
+
+  it('reads a slash after a call as division, not a regex (Claude Code cli.js)', () => {
+    // `getTime()/1000` and, a kilobyte later on the same line, "https://…": scanned as a regex
+    // from the first slash to the second, the candidate compiled and the masker lost sync, so
+    // later imports stayed as import statements.
+    const filler = 'x'.repeat(1200);
+    const src = `var W=new Date().getTime()/1000;var F="${filler}";var U="https://example.com/x";\nimport{randomUUID as R}from"crypto";export const v=W>0&&typeof R;`;
+    const out = transformEsmToCjs(src);
+    expect(out).toContain('require("crypto")');
+    expect(noEsmSyntax(out)).toBe(true);
+    // After a control statement's condition, a slash still starts a regex.
+    const re = transformEsmToCjs(`if(a)/["']/.test(b);\nimport x from "y";`);
+    expect(re).toContain('require("y")');
+    expect(re).toContain(`/["']/.test(b)`);
+  });
 });
+

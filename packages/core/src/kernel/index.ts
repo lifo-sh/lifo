@@ -153,6 +153,16 @@ export class Kernel {
 			}
 		}
 
+		// The shells as files: programs look for one before running it (Claude Code accepts a
+		// shell only if fs.accessSync(path, X_OK) passes, scripts check [ -x /bin/sh ]). Running
+		// either path runs the sh/bash command, i.e. this shell (see the interpreter's SYSTEM_BIN).
+		for (const shell of ['/bin/sh', '/bin/bash']) {
+			if (!this.vfs.exists(shell)) {
+				this.vfs.writeFile(shell, '#!/bin/sh\n# The Lifo shell: running this path runs the shell command of the same name.\n');
+				try { this.vfs.chmod(shell, 0o755); } catch { /* no modes */ }
+			}
+		}
+
 		// Write system files (always overwrite MOTD/hostname)
 		this.vfs.writeFile('/etc/motd', MOTD);
 		this.vfs.writeFile('/etc/hostname', 'lifo\n');

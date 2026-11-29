@@ -1,6 +1,6 @@
 import type { VFS } from '../kernel/vfs/index.js';
 import type { CommandOutputStream } from '../commands/types.js';
-import { createFs } from './fs.js';
+import { createFs, fileOfFd } from './fs.js';
 import { createWasiModule } from './wasi.js';
 import { createPathModule } from './path.js';
 import { createOs } from './os.js';
@@ -32,6 +32,7 @@ import * as asyncHooksModule from './async_hooks.js';
 import { createRimraf } from './rimraf.js';
 import { createEsbuild } from './esbuild.js';
 import { createVm } from './vm.js';
+import { BlockList, SocketAddress, isIP, isIPv4, isIPv6 } from './blocklist.js';
 
 // Fake ephemeral port source for net/tls Server stubs (no real TCP in the VM).
 let __fakeEphemeralPort = 49152;
@@ -115,9 +116,13 @@ export interface NodeContext {
 }
 
 export function createModuleMap(ctx: NodeContext): Record<string, () => unknown> {
+  // One fs per run, as in Node (require('fs').promises === require('fs/promises')): an fd
+  // opened through either is valid in the other.
+  let runFs: ReturnType<typeof createFs> | undefined;
+  const getFs = () => (runFs ??= createFs(ctx.vfs, () => ctx.cwd, { stdout: ctx.stdout, stderr: ctx.stderr }));
   const map: Record<string, () => unknown> = {
-    fs: () => createFs(ctx.vfs, () => ctx.cwd, { stdout: ctx.stdout, stderr: ctx.stderr }),
-    'fs/promises': () => createFs(ctx.vfs, () => ctx.cwd, { stdout: ctx.stdout, stderr: ctx.stderr }).promises,
+    fs: () => getFs(),
+    'fs/promises': () => getFs().promises,
     path: () => createPathModule(() => ctx.cwd),
     'path/posix': () => (map.path() as { posix: unknown }).posix,
     'path/win32': () => (map.path() as { win32: unknown }).win32,
@@ -185,6 +190,14 @@ export function createModuleMap(ctx: NodeContext): Record<string, () => unknown>
     https: () => createHttp(ctx.portRegistry, 'https:', ctx.env, ctx.activity),
     child_process: () => createChildProcess(ctx.executeCapture, ctx.executeCaptureResult, {
       runAfterExit: ctx.runAfterExit, forkNode: ctx.forkNode, env: ctx.env, cwd: () => ctx.cwd,
+      outputTo: (fd) => {
+        const path = fileOfFd(getFs(), fd);
+        if (!path) return null;
+        return (text) => {
+          const before = ctx.vfs.exists(path) ? ctx.vfs.readFileString(path) : '';
+          ctx.vfs.writeFile(path, before + text);
+        };
+      },
     }),
     stream: () => {
       // Node.js CJS: require('stream') returns the Stream base class with
@@ -500,9 +513,11 @@ export function createModuleMap(ctx: NodeContext): Record<string, () => unknown>
       Server: class Server extends EventEmitter {
         constructor() { super(); applyFakeServer(this); }
       },
-      isIP: (s: string) => /^\d+\.\d+\.\d+\.\d+$/.test(s) ? 4 : /^[0-9a-f:]+$/i.test(s) ? 6 : 0,
-      isIPv4: (s: string) => /^\d+\.\d+\.\d+\.\d+$/.test(s),
-      isIPv6: (s: string) => /^[0-9a-f:]+$/i.test(s),
+      isIP,
+      isIPv4,
+      isIPv6,
+      BlockList,
+      SocketAddress,
     }),
     // tls — stub, or real outbound connections with a host connector (net.ts)
     tls: () => withRealNet(ctx, 'tls', {

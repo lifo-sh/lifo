@@ -125,8 +125,12 @@ export class Shell {
     this.builtins.set('fg', (args, stdout, stderr) => this.builtinFg(args, stdout, stderr));
     this.builtins.set('bg', (args, stdout, stderr) => this.builtinBg(args, stdout, stderr));
     this.builtins.set('history', (_args, stdout) => this.builtinHistory(stdout));
-    this.builtins.set('source', (args, _stdout, stderr) => this.builtinSource(args, stderr));
-    this.builtins.set('.', (args, _stdout, stderr) => this.builtinSource(args, stderr));
+    this.builtins.set('source', (args, stdout, stderr) => this.builtinSource(args, stdout, stderr));
+    this.builtins.set('.', (args, stdout, stderr) => this.builtinSource(args, stdout, stderr));
+    // eval: run its arguments, joined by spaces, as a command line in this shell, with the
+    // streams it was given (Claude Code's Bash tool runs `eval '<command>'`).
+    this.builtins.set('eval', (args, stdout, stderr) =>
+      args.length === 0 ? Promise.resolve(0) : this.interpreter.executeLine(args.join(' '), undefined, { stdout, stderr }));
     this.builtins.set('alias', (args, stdout) => this.builtinAlias(args, stdout));
     this.builtins.set('unalias', (args, _stdout, stderr) => this.builtinUnalias(args, stderr));
     this.builtins.set('test', (_args, _stdout, stderr) =>
@@ -1207,20 +1211,21 @@ export class Shell {
     }
   }
 
-  private async builtinSource(args: string[], stderr: CommandOutputStream): Promise<number> {
+  private async builtinSource(args: string[], stdout: CommandOutputStream, stderr: CommandOutputStream): Promise<number> {
     if (args.length === 0) {
       stderr.write('source: missing filename\n');
       return 1;
     }
     const path = resolve(this.cwd, args[0]);
+    let content: string;
     try {
-      const content = this.vfs.readFileString(path);
-      await this.interpreter.executeLine(content);
-      return 0;
+      content = this.vfs.readFileString(path);
     } catch {
       stderr.write(`source: ${args[0]}: No such file\n`);
       return 1;
     }
+    // The script's output goes where `source`'s does (a pipe, a redirect, a capture).
+    return this.interpreter.executeLine(content, undefined, { stdout, stderr });
   }
 
   private async builtinAlias(args: string[], stdout: CommandOutputStream): Promise<number> {

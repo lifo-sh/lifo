@@ -253,6 +253,33 @@ export interface FsStdio {
   stderr?: { write(text: string): unknown };
 }
 
+// The file behind each fs module's open fds, for a child process handed one as its stdout or
+// stderr (child_process.ts): Claude Code opens an output file and spawns its shell with
+// stdio: ['pipe', fd, fd].
+const fdFiles = new WeakMap<object, (fd: number) => string | null>();
+
+/** Node's fs functions that take a callback, each filled in from its Sync form where missing. */
+const CALLBACK_FUNCTIONS = ['access', 'appendFile', 'chmod', 'chown', 'close', 'copyFile', 'cp', 'fchmod', 'fchown', 'fdatasync', 'fstat', 'fsync', 'ftruncate', 'futimes', 'lchmod', 'lchown', 'link', 'lstat', 'lutimes', 'mkdir', 'mkdtemp', 'open', 'read', 'readdir', 'readFile', 'readlink', 'readv', 'realpath', 'rename', 'rm', 'rmdir', 'stat', 'statfs', 'symlink', 'truncate', 'unlink', 'utimes', 'write', 'writeFile', 'writev'];
+
+/** The file path behind `fd` in this fs module (from createFs), or null. */
+export function fileOfFd(fsModule: unknown, fd: number): string | null {
+  const look = fsModule && typeof fsModule === 'object' ? fdFiles.get(fsModule) : undefined;
+  return look ? look(fd) : null;
+}
+
+/**
+ * Explicit resource management (`await using fh = await open(...)`), as Node's FileHandle and
+ * Dir have: the key is Symbol.asyncDispose where the engine has it, and the Symbol.for() name
+ * bundlers' `using` helpers fall back to (Claude Code reads its shell output that way).
+ */
+const ASYNC_DISPOSE = [(Symbol as { asyncDispose?: symbol }).asyncDispose, Symbol.for('Symbol.asyncDispose')].filter((k): k is symbol => !!k);
+const DISPOSE = [(Symbol as { dispose?: symbol }).dispose, Symbol.for('Symbol.dispose')].filter((k): k is symbol => !!k);
+function withDispose<T extends object>(target: T, dispose: () => void): T {
+  for (const key of ASYNC_DISPOSE) Object.defineProperty(target, key, { value: async () => dispose(), configurable: true });
+  for (const key of DISPOSE) Object.defineProperty(target, key, { value: () => dispose(), configurable: true });
+  return target;
+}
+
 export function createFs(vfs: VFS, cwdAt: string | (() => string), stdio: FsStdio = {}) {
   // A node run's cwd can move (process.chdir), so relative paths resolve against it at call time.
   const cwdNow = typeof cwdAt === 'function' ? cwdAt : () => cwdAt;
@@ -414,7 +441,7 @@ export function createFs(vfs: VFS, cwdAt: string | (() => string), stdio: FsStdi
       });
       return undefined;
     };
-    return {
+    return withDispose({
       path: typeof path === 'string' ? path : abs,
       readSync,
       read: (cb?: (err: unknown, entry?: Dirent | null) => void) => settle(readSync, cb),
@@ -427,7 +454,7 @@ export function createFs(vfs: VFS, cwdAt: string | (() => string), stdio: FsStdi
           closed = true;
         }
       },
-    };
+    }, () => { closed = true; });
   }
 
   function opendir(path: string | URL, optionsOrCb: unknown, cb?: (err: unknown, dir?: ReturnType<typeof opendirSync>) => void): void {
@@ -1125,7 +1152,7 @@ export function createFs(vfs: VFS, cwdAt: string | (() => string), stdio: FsStdi
     chown: async (_path: string | URL, _uid: number, _gid: number) => {},
     open: async (path: string | URL, flags?: string | number, mode?: number) => {
       const fd = openSync(path, flags, mode);
-      return {
+      return withDispose({
         fd,
         close: async () => closeSync(fd),
         read: async (buffer: Uint8Array, offset: number, length: number, position: number | null) => ({
@@ -1147,7 +1174,7 @@ export function createFs(vfs: VFS, cwdAt: string | (() => string), stdio: FsStdi
           const entry = getFd(fd);
           return readFileSync(entry.path, options);
         },
-      };
+      }, () => { if (fdTable.get(fd)?.closed === false) closeSync(fd); });
     },
     rm: async (path: string | URL, options?: { recursive?: boolean; force?: boolean }) => {
       const abs = resolvePath(cwdNow(), path);
@@ -1187,7 +1214,7 @@ export function createFs(vfs: VFS, cwdAt: string | (() => string), stdio: FsStdi
     COPYFILE_FICLONE_FORCE: 4,
   };
 
-  return {
+  const api = {
     // Sync
     opendirSync,
     opendir,
@@ -1287,4 +1314,25 @@ export function createFs(vfs: VFS, cwdAt: string | (() => string), stdio: FsStdi
     // Constants
     constants,
   };
+  // Node's callback API, for every function that only had a Sync form here (graceful-fs and
+  // proper-lockfile call fs.rmdir(path, cb); Claude Code's lock cleanup threw "rmdir is not a
+  // function"). The last argument is the callback; the Sync form gets the rest.
+  const record = api as unknown as Record<string, unknown>;
+  for (const name of CALLBACK_FUNCTIONS) {
+    const sync = record[`${name}Sync`];
+    if (typeof record[name] === 'function' || typeof sync !== 'function') continue;
+    record[name] = (...args: unknown[]) => {
+      const cb = typeof args[args.length - 1] === 'function' ? (args.pop() as (err: unknown, value?: unknown) => void) : undefined;
+      queueMicrotask(() => {
+        let value: unknown;
+        try { value = (sync as (...a: unknown[]) => unknown)(...args); } catch (e) { cb?.(e); return; }
+        cb?.(null, value);
+      });
+    };
+  }
+  fdFiles.set(api, (fd) => {
+    const entry = fdTable.get(fd);
+    return entry && !entry.closed ? entry.path : null;
+  });
+  return api;
 }

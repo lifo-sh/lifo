@@ -20,7 +20,7 @@ import { createNetstatCommand } from '../commands/net/netstat.js';
 import { createHostCommand } from '../commands/net/host.js';
 import { createIPCommand } from '../commands/net/ip.js';
 import { createNpmCommand, createNpxCommand } from '../commands/system/npm.js';
-import { createLifoPkgCommand, bootLifoPackages } from '../commands/system/lifo.js';
+import { createLifoPkgCommand, bootLifoPackages, rehydrateGlobalPackages } from '../commands/system/lifo.js';
 import { setBoxAuth } from '../cloud/box-auth.js';
 import { setBoxNet } from '../node-compat/net.js';
 import { createSystemctlCommand } from '../commands/system/systemctl.js';
@@ -543,6 +543,9 @@ export class Sandbox {
 		if (metadata?.cwd && this.kernel.vfs.exists(metadata.cwd)) {
 			this.shell.setCwd(metadata.cwd);
 		}
+		// The snapshot's global packages (npm i -g, lifo install) are files now; make their
+		// commands runnable again, as Sandbox.create does for a persisted box.
+		rehydrateGlobalPackages(this.kernel.vfs, this.shell.getRegistry());
 		return metadata;
 	}
 

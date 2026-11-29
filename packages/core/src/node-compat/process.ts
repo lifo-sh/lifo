@@ -55,6 +55,32 @@ export function createInteractiveStdin(
     } finally {
       pumping = false;
     }
+    if (!flowing && readers() > 0) void readablePump();
+  }
+
+  // Paused mode with 'readable' listeners (Ink, which Claude Code's TUI is built on): input is
+  // buffered, 'readable' says there is some, and read() hands it out (Node semantics). read()
+  // used to always return null, so such a program never saw a key.
+  const readBuffer: string[] = [];
+  const readers = () => listeners['readable']?.length ?? 0;
+  async function readablePump() {
+    if (pumping) return;
+    pumping = true;
+    try {
+      if (held.length > 0) { readBuffer.push(...held.splice(0)); emit('readable'); }
+      while (!flowing && !ended && input && readers() > 0) {
+        const chunk = await input.read();
+        if (chunk === null) { ended = true; emit('readable'); emit('end'); break; }
+        if (chunk === '') continue;
+        if (flowing || readers() === 0) { held.push(chunk); break; }
+        stdin.inputSeq++;
+        readBuffer.push(chunk);
+        emit('readable');
+      }
+    } finally {
+      pumping = false;
+    }
+    if (flowing) void pump();
   }
 
   const stdin = {
@@ -66,15 +92,32 @@ export function createInteractiveStdin(
     fd: 0,
     readable: true,
     setRawMode(v: boolean) { stdin.isRaw = !!v; setRawMode?.(!!v); return stdin; },
-    resume() { if (!flowing && !ended) { flowing = true; void pump(); } return stdin; },
+    resume() {
+      if (!flowing && !ended) {
+        flowing = true;
+        // What a 'readable' reader left unread comes first.
+        if (readBuffer.length > 0) held.unshift(readBuffer.splice(0).join(''));
+        void pump();
+      }
+      return stdin;
+    },
     pause() { flowing = false; return stdin; },
     setEncoding(enc: string) { encoding = enc; return stdin; },
-    read() { return null; },
+    read() {
+      if (readBuffer.length === 0) return null;
+      const text = readBuffer.splice(0).join('');
+      const out = encoding ? text : Buffer.from(text);
+      // In paused mode, what read() returns is also a 'data' event, as in Node.
+      if ((listeners['data']?.length ?? 0) > 0) emit('data', out);
+      return out;
+    },
     ref() { return stdin; },
     unref() { return stdin; },
     on(event: string, fn: (...a: unknown[]) => void) {
       (listeners[event] ||= []).push(fn);
-      if (event === 'data') stdin.resume();
+      // A 'readable' listener puts the stream in paused mode; 'data' alone makes it flow.
+      if (event === 'readable') { flowing = false; void readablePump(); }
+      else if (event === 'data' && readers() === 0) stdin.resume();
       return stdin;
     },
     addListener(event: string, fn: (...a: unknown[]) => void) { return stdin.on(event, fn); },
@@ -127,6 +170,19 @@ export function createInteractiveStdin(
      * the user. Prompt libraries (clack, prompts, inquirer) open one per question and
      * close it once answered, so unlike a stray listener this has a clear end.
      */
+    /**
+     * True while a program reads the terminal in raw mode: a full-screen or keypress-driven app
+     * (Ink apps such as Claude Code, editors). It waits on the person as long as they take, like
+     * a prompt. Prompt libraries turn raw mode off when they finish, so a listener they leave
+     * behind doesn't count.
+     */
+    isReadingRaw: () => {
+      if (!interactive || ended || !stdin.isRaw) return false;
+      const dataConsumers = (listeners['data'] ?? []).filter(
+        (fn) => !(fn as { __lifoKeypressSource?: boolean }).__lifoKeypressSource,
+      ).length;
+      return dataConsumers > 0 || readers() > 0;
+    },
     isPrompting: () =>
       interactive && !ended && !!input &&
       ((stdin as unknown as Record<symbol, number | undefined>)[OPEN_READLINE_INTERFACES] ?? 0) > 0,
