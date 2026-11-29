@@ -124,6 +124,7 @@ export type { SerializedNode } from './kernel/persistence/index.js';
 
 // Commands
 export { CommandRegistry, createDefaultRegistry } from './commands/registry.js';
+export type { CommandFallback } from './commands/registry.js';
 export type {
 	Command,
 	CommandContext,

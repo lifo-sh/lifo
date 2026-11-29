@@ -1,5 +1,5 @@
 import type { Shell } from '../shell/Shell.js';
-import type { CommandRegistry } from '../commands/registry.js';
+import type { CommandFallback, CommandRegistry } from '../commands/registry.js';
 import type { Command } from '../commands/types.js';
 import type { SandboxCommands as ISandboxCommands, RunOptions, CommandResult } from './types.js';
 
@@ -32,6 +32,10 @@ export class SandboxCommandsImpl implements ISandboxCommands {
 
   register(name: string, handler: Command): void {
     this.registry.register(name, handler);
+  }
+
+  fallback(resolver: CommandFallback): () => void {
+    return this.registry.addFallback(resolver);
   }
 
   private async executeWithOptions(cmd: string, options?: RunOptions): Promise<CommandResult> {
