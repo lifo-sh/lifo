@@ -71,7 +71,7 @@ export function SidebarNav({ activeId, onSelect, onCollapse }: SidebarNavProps) 
         <div className="flex items-center gap-2">
           <a href="/" target="_top" className="flex items-center gap-2 no-underline" title="lifo.sh">
             <LifoLogo className="size-[22px] shrink-0" />
-            <h1 className="text-[18px] font-semibold text-tokyo-fg-bright tracking-tight">lifo</h1>
+            <h1 className="text-[18px] font-semibold text-tokyo-fg-bright tracking-tight">Lifo</h1>
           </a>
           <div className="ml-auto flex items-center gap-0.5">
             <DropdownMenu>
