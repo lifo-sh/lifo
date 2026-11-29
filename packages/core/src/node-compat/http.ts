@@ -105,6 +105,33 @@ class IncomingMessage extends EventEmitter {
     return this;
   }
 
+  /** The body chunks emitted so far, so pipe() can deliver a body that went by before it was called. */
+  private _received: (Uint8Array | string)[] = [];
+
+  emit(event: string, ...args: unknown[]): boolean {
+    if (event === 'data') this._received.push(args[0] as Uint8Array | string);
+    return super.emit(event, ...args);
+  }
+
+  /**
+   * Readable#pipe: write the body into `dest` and end it (unless `{ end: false }`). Proxies
+   * stream the request into the upstream request with it (http-proxy, in Vite's `server.proxy`:
+   * `req.pipe(proxyReq)`). Middleware often awaits before piping, by which time the body (emitted
+   * a microtask after 'request') has gone by, so what was already emitted is written first.
+   */
+  pipe<T extends { write(chunk: Uint8Array | string): unknown; end(): unknown; emit?(event: string, ...args: unknown[]): unknown }>(dest: T, opts: { end?: boolean } = {}): T {
+    for (const chunk of this._received) dest.write(chunk);
+    const end = opts.end !== false;
+    if (this.complete) {
+      if (end) dest.end();
+    } else {
+      this.on('data', (chunk: unknown) => dest.write(chunk as Uint8Array | string));
+      if (end) this.on('end', () => dest.end());
+    }
+    dest.emit?.('pipe', this);
+    return dest;
+  }
+
   // Node's IncomingMessage is a Readable, so it's async-iterable — servers read
   // the request body with `for await (const chunk of req)` or pass `req` as a
   // fetch/undici Request body. Bridge our EventEmitter 'data'/'end' events to an
@@ -143,14 +170,6 @@ class ClientRequest extends EventEmitter {
     this.protocol = protocol;
     this.fetchImpl = fetchImpl;
     if (cb) this.on('response', cb as (...args: unknown[]) => void);
-
-    // In flight until the response has been handed over, so the node run that made the
-    // request doesn't end before the program reads it (activity.ts).
-    const done = activity?.begin();
-    // Defer the actual fetch
-    queueMicrotask(() => {
-      this.execute().finally(() => done?.());
-    });
   }
 
   write(data: string | Uint8Array): boolean {
@@ -158,9 +177,24 @@ class ClientRequest extends EventEmitter {
     return true;
   }
 
+  private _sent = false;
+
+  /**
+   * Send the request, as in Node: the body is everything written by now. Sending earlier (when
+   * http.request() returned) dropped bodies that arrive later, like a proxy's
+   * `req.pipe(proxyReq)` (Vite's server.proxy): the upstream got an empty POST.
+   */
   end(data?: string | Uint8Array): void {
     if (data != null) this._chunks.push(data);
+    if (this._sent) return;
+    this._sent = true;
     this.emit('finish');
+    // In flight until the response has been handed over, so the node run that made the
+    // request doesn't end before the program reads it (activity.ts).
+    const done = this.activity?.begin();
+    queueMicrotask(() => {
+      this.execute().finally(() => done?.());
+    });
   }
 
   private _chunks: Array<string | Uint8Array> = [];
