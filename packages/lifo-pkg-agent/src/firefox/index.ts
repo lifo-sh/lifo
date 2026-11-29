@@ -6,11 +6,13 @@
 //   box.commands.register('browser', createFirefoxBrowserCommand(() => ff, { fallback: createBrowserCommand() }));
 //
 // The page and the release (served at /firefox/) must be cross-origin isolated, and Firefox needs
-// a WISP relay. See docs/build/agents.md.
+// a WISP relay. Pass `box` (a Kernel or Sandbox, or a getter) and localhost in Firefox is the box:
+// its servers, and names its /etc/hosts maps to loopback. See docs/build/agents.md.
 import { FirefoxFrame, type FirefoxFrameOptions } from './frame.js';
 
 export { FirefoxFrame, canRunFirefox, type FirefoxFrameOptions, type FirefoxStatus, type PageInfo } from './frame.js';
 export { createFirefoxBrowserCommand, type FirefoxBrowserOptions } from './command.js';
+export type { BoxSource, LocalNetworkBox } from './local-network.js';
 
 /** Creates the iframe in `container` (filling it) and boots Firefox in it. */
 export function mountFirefox(container: HTMLElement, opts: FirefoxFrameOptions): FirefoxFrame {

@@ -8,7 +8,11 @@
 //   - cross-origin isolation (Gecko's threads need SharedArrayBuffer): this page and /firefox/ are
 //     served with COOP + COEP, or Document-Isolation-Policy inside an iframe (Chrome);
 //   - a WISP relay: Gecko brings its own TCP/TLS stack and tunnels raw TCP over one WebSocket.
+//
+// Given a `box`, Firefox's WISP connection is answered in this page instead (local-network.ts):
+// localhost and names /etc/hosts maps to loopback reach the box's servers, the rest goes to the relay.
 import { installHelpers } from './page-helpers.js';
+import type { BoxSource } from './local-network.js';
 
 type GeckoWindow = Window & { geckoEvalChrome?: (js: string) => Promise<string> };
 
@@ -33,6 +37,14 @@ export interface FirefoxFrameOptions {
    */
   wispUrl: () => string | null | Promise<string | null>;
   noRelayMessage?: string;
+  /**
+   * The box whose servers Firefox reaches on localhost, 127.0.0.0/8, ::1, 0.0.0.0 and names the
+   * box's /etc/hosts maps to loopback (a port nothing listens on is refused). A Kernel, a Sandbox,
+   * or a getter for one when the box boots later; read on every connection. Other names go to the
+   * relay (to the address /etc/hosts gives, if it gives one), which is then opened per need and
+   * reopened with a fresh `wispUrl` after it drops. Without it, every connection goes to the relay.
+   */
+  box?: BoxSource;
   onStatus?: (text: string, state: FirefoxStatus) => void;
 }
 
@@ -93,13 +105,16 @@ export class FirefoxFrame {
     if (!canRunFirefox()) throw new Error('this page is not cross-origin isolated, so Firefox (which needs SharedArrayBuffer) cannot run here');
     const wisp = await this.opts.wispUrl();
     if (!wisp) throw new Error(this.opts.noRelayMessage ?? 'no network relay for Firefox');
+    const local = this.opts.box ? await import('./local-network.js') : null;
     this.onStatus('loading Firefox…', 'booting');
     const loaded = new Promise<void>((resolve) => this.frame.addEventListener('load', () => resolve(), { once: true }));
-    this.frame.src = `${this.firefoxUrl}index.html?home=about:blank&boot=${gen}&wisp=${encodeURIComponent(wisp)}`;
+    const relayParam = local ? LOCAL_WISP_URL : wisp;
+    this.frame.src = `${this.firefoxUrl}index.html?home=about:blank&boot=${gen}&wisp=${encodeURIComponent(relayParam)}`;
     await loaded;
     const win = this.frame.contentWindow as GeckoWindow;
     const doc = this.frame.contentDocument!;
-    this.watchRelay(win, gen);
+    if (local) this.routeNetwork(win, local, wisp);
+    else this.watchRelay(win, gen);
 
     // Press the demo's Start button, then mirror its progress until the engine exposes its hook.
     // The button stays disabled until the demo has fetched Firefox's front-end assets.
@@ -137,6 +152,37 @@ export class FirefoxFrame {
         if (String(url).includes('/wisp')) this.addEventListener('close', onLost);
       }
     };
+  }
+
+  /**
+   * With a box: Gecko's `new WebSocket(LOCAL_WISP_URL)` gets a RouterSocket, whose router sends
+   * loopback streams to the box and the rest to the relay. The relay is the iframe's own WebSocket
+   * (so it closes with the iframe), opened on the first outside stream with the URL from boot while
+   * it is fresh and a new one from `wispUrl` otherwise, including after the relay drops. No reboot
+   * is needed when it does: the next outside connection simply opens a new relay connection.
+   */
+  private routeNetwork(win: Window, local: typeof import('./local-network.js'), bootUrl: string) {
+    const w = win as Window & typeof globalThis;
+    const Native = w.WebSocket;
+    let first: string | null = bootUrl;
+    const fetchedAt = Date.now();
+    const opts = {
+      box: () => local.resolveBox(this.opts.box),
+      openRelay: async () => {
+        const url = first && Date.now() - fetchedAt < 60_000 ? first : await this.opts.wispUrl();
+        first = null;
+        return url ? (new Native(url) as unknown as import('./local-network.js').RelaySocket) : null;
+      },
+    };
+    w.WebSocket = new Proxy(Native, {
+      construct(target, args, newTarget) {
+        if (String(args[0]) !== LOCAL_WISP_URL) return Reflect.construct(target, args, newTarget);
+        const socket = new local.RouterSocket(LOCAL_WISP_URL, opts);
+        // A restart or unmount unloads the iframe: end its box streams and relay connection.
+        win.addEventListener('pagehide', () => socket.close(), { once: true });
+        return socket;
+      },
+    });
   }
 
   private async onRelayLost(gen: number) {
@@ -258,6 +304,9 @@ const PRIVACY_PREFS = `(() => {
   p.setBoolPref("toolkit.telemetry.enabled", false);
   return "ok";
 })()`;
+
+/** The relay URL Firefox is given when the page answers its WISP connection itself. */
+const LOCAL_WISP_URL = 'wss://local-network.lifo.invalid/wisp/';
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
