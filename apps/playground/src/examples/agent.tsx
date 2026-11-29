@@ -43,6 +43,8 @@ export default function AgentExample() {
       ffRef.current = mountFirefox(pane, {
         wispUrl: relayUrl,
         noRelayMessage: 'no network relay: log in to lifo.sh (or run the playground with the website checkout next to it)',
+        // localhost in Firefox is this box (its servers, and names its /etc/hosts maps to loopback).
+        box: () => kernelRef.current,
         onStatus: (text, state) => !gone && setStatus({ text, state }),
       });
     });
@@ -56,12 +58,12 @@ export default function AgentExample() {
 
   const bootTab = async (term: Terminal) => {
     if (kernelRef.current) {
-      void bootShell(term, kernelRef.current, { pkgs: ['git', 'agent'] });
+      void bootShell(term, kernelRef.current, { network: true, pkgs: ['git', 'agent'] });
       return;
     }
     const k = new Kernel();
     await k.boot({ persist: false });
-    await bootShell(term, k, { pkgs: ['git', 'agent'] });
+    await bootShell(term, k, { network: true, pkgs: ['git', 'agent'] });
     kernelRef.current = k;
     setKernel(k);
   };
