@@ -321,7 +321,7 @@ server.listen(4710);
       let handshake = '';
       let seen = afterPage;
       const pull = () => {
-        let fresh = c.bytes.subarray(seen);
+        let fresh: Uint8Array = c.bytes.subarray(seen);
         seen = c.bytes.length;
         if (!handshake) {
           const split = splitHandshake(fresh);
