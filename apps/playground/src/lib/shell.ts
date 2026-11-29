@@ -160,6 +160,18 @@ export async function bootShell(
   };
   registry.register('nix', async (ctx) => (await import('lifo-pkg-nix')).default(await withRelay(ctx)));
   registry.register('nix-shell', async (ctx) => (await import('lifo-pkg-nix')).nixShell(await withRelay(ctx)));
+  // Alpine and Debian with apk and apt (lifo-pkg-nix's linux commands), in the same guest as nix,
+  // loaded on first use. With LIFO_LINUX=alpine (or debian) set, commands Lifo doesn't have run
+  // from that distro (the registry's fallback, which loads nothing while LIFO_LINUX is unset).
+  const linux = () => import('lifo-pkg-nix/linux');
+  for (const name of ['alpine', 'debian', 'apk', 'apt', 'apt-get']) {
+    registry.register(name, async (ctx) => (await linux()).linuxCommands[name](await withRelay(ctx)));
+  }
+  registry.addFallback(async (name, env) => {
+    if (env.LIFO_LINUX !== 'alpine' && env.LIFO_LINUX !== 'debian') return undefined;
+    const command = (await linux()).linuxFallback(name, env);
+    return command && (async (ctx: CommandContext) => command(await withRelay(ctx)));
+  });
   if (opts.pkgs?.includes('ffmpeg')) registry.register('ffmpeg', ffmpegCommand);
   if (opts.pkgs?.includes('orchd')) registry.register('orchd', orchdCommand);
   if (opts.pkgs?.includes('agent')) registerAgentCommands(registry);

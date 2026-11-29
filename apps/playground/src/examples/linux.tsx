@@ -8,28 +8,47 @@ import { createMonacoProvider, setMonacoTheme } from '@/lib/monaco';
 import { bootShell } from '@/lib/shell';
 import { useTheme } from '@/lib/theme';
 
-const DIR = '/home/user/nix';
+const DIR = '/home/user/linux';
 
 // Files the commands in README.md work on. Every command listed there was run against these.
 const FILES: Record<string, string> = {
-  'README.md': `# Nix packages in a Lifo box
+  'README.md': `# Linux packages in a Lifo box
 
-Real nixpkgs binaries, built for aarch64 by Hydra and fetched from cache.nixos.org,
-run in a Linux kernel compiled to WebAssembly. Nothing downloads until you type nix.
-Each one reads and writes the files in this folder.
+Real Linux programs, run in a Linux kernel compiled to WebAssembly (unkernel) against
+the files in this folder. Nothing downloads until you type one of these commands.
+
+## Alpine (apk)
+
+    alpine -c 'cat /etc/alpine-release; pwd; ls'
+    apk add jq
+    alpine jq '[.orders[].total] | add' orders.json
+    apk add miller                                    # from community, added when needed
+    alpine mlr --icsv --opprint sort -nr units sales.csv
+    alpine -c 'grep -rn TODO notes | sort > todo.txt'    # then: cat todo.txt
+    alpine                                            # a shell in Alpine; exit to leave
+
+## Debian (apt)
+
+    apt install sqlite3
+    debian sqlite3 shop.db < schema.sql               # then: ls -la shop.db
+    debian -c 'cat /etc/debian_version; uname -m'
+
+## Commands Lifo doesn't have
+
+    export LIFO_LINUX=alpine
+    jq -r '.orders[].customer' orders.json | sort | uniq -c
+    figlet Lifo                                       # installed from Alpine on first use
+
+## Nix (nixpkgs)
 
     nix run nixpkgs#hello
     nix shell nixpkgs#jq -c jq '[.orders[].total] | add' orders.json
     nix run nixpkgs#ripgrep -- -n TODO notes
-    nix shell nixpkgs#miller -c mlr --icsv --opprint sort -nr units sales.csv
-    nix shell nixpkgs#sqlite -c sqlite3 shop.db < schema.sql      # then: ls -la shop.db
-    nix run nixpkgs#figlet -- Lifo + Nix
     nix-shell -p cowsay --run 'cowsay hello from nixpkgs'
-    nix shell nixpkgs#python3 -c python3 -c 'import platform; print(platform.machine())'
-    nix shell nixpkgs#python3                                    # a shell with python3; exit to leave
 
-The first run of a package downloads it and what it needs (glibc alone is 7.5 MiB);
-later runs come from the cache.
+What apk and apt install stays in this browser for every box on this site;
+alpine --reset and debian --reset throw it away. The first alpine downloads
+the 4 MB Alpine image; debian reads its 74 MB image in pieces, as needed.
 `,
   'orders.json':
     JSON.stringify(
@@ -53,7 +72,7 @@ later runs come from the cache.
     'select customer, sum(total) as spent from orders group by customer order by spent desc;\n',
 };
 
-export default function NixExample() {
+export default function LinuxExample() {
   const editorProvider = useMemo(() => createMonacoProvider(), []);
   const [kernel, setKernel] = useState<Kernel | null>(null);
   const { mode } = useTheme();
@@ -84,18 +103,19 @@ export default function NixExample() {
 
   return (
     <ExamplePanel
-      title="Nix packages"
+      title="Linux packages"
       subtitle={
         <>
-          Real nixpkgs binaries in the box: fetched from cache.nixos.org (each one&apos;s signature checked) and run in a
-          Linux kernel compiled to WebAssembly, against this folder&apos;s files. Try <code>nix run nixpkgs#hello</code>,{' '}
-          <code>nix run nixpkgs#ripgrep -- -n TODO notes</code> or <code>nix shell nixpkgs#sqlite -c sqlite3 shop.db &lt; schema.sql</code>;
-          README.md lists more. The first <code>nix</code> loads the kernel (about 12 MB).
+          Alpine with <code>apk</code>, Debian with <code>apt</code>, and nixpkgs with <code>nix</code>: real Linux
+          programs, run in a Linux kernel compiled to WebAssembly against this folder&apos;s files. Try{' '}
+          <code>apk add jq</code> then <code>alpine jq &apos;[.orders[].total] | add&apos; orders.json</code>,{' '}
+          <code>apt install sqlite3</code>, or <code>nix run nixpkgs#hello</code>; README.md lists more. The first
+          command loads the kernel (about 12 MB).
         </>
       }
     >
       {kernel ? (
-        <ResizablePanelGroup direction="vertical" autoSaveId="pg-nix-split" className="flex-1 min-h-0">
+        <ResizablePanelGroup direction="vertical" autoSaveId="pg-linux-split" className="flex-1 min-h-0">
           <ResizablePanel defaultSize={50} minSize={25}>
             <div className="w-full h-full overflow-hidden">
               <FileExplorerView vfs={kernel.vfs} cwd={DIR} editorProvider={editorProvider} className="w-full h-full" />
