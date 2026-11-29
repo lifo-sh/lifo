@@ -32,13 +32,8 @@ const LOCATIONS = [
   { label: 'tmp', path: '/tmp', glyph: GLYPHS.folder },
 ];
 
-function readView(): View {
-  try {
-    return (localStorage.getItem('lifo-desktop:finder-view') as View) || 'icons';
-  } catch {
-    return 'icons';
-  }
-}
+/** ~/Library holds the desktop's preferences and session; hidden in Home like on a Mac (Show Hidden Files shows it). */
+const LIBRARY = `${HOME}/Library`;
 
 class FinderInstance implements AppInstance {
   readonly appId = 'finder';
@@ -46,7 +41,7 @@ class FinderInstance implements AppInstance {
   private path: string;
   private back: string[] = [];
   private fwd: string[] = [];
-  private view: View = readView();
+  private view: View;
   private showHidden = false;
   private filter = '';
   private selection = new Set<string>();
@@ -57,6 +52,9 @@ class FinderInstance implements AppInstance {
   private offTrash: (() => void) | null = null;
 
   constructor(private ctx: AppContext, arg?: string) {
+    // The view is Finder's preference (in the preferences file in the box), shared by its windows.
+    const v = ctx.settings.appPref<string>('finder', 'view', 'icons');
+    this.view = v === 'list' ? 'list' : 'icons';
     const vfs = ctx.box.vfs;
     let start = arg && vfs.exists(arg) ? arg : HOME;
     if (vfs.exists(start) && vfs.stat(start).type !== 'directory') {
@@ -64,6 +62,21 @@ class FinderInstance implements AppInstance {
       start = dirname(start);
     }
     this.path = start;
+  }
+
+  /** The session keeps the folder this window shows, and whether it shows hidden files. */
+  saveState(): unknown {
+    return { path: this.path, ...(this.showHidden && { showHidden: true }) };
+  }
+
+  restoreState(state: unknown): void {
+    const s = (state ?? {}) as { path?: unknown; showHidden?: unknown };
+    const vfs = this.ctx.box.vfs;
+    if (typeof s.path === 'string' && vfs.exists(s.path) && vfs.stat(s.path).type === 'directory') {
+      this.path = s.path;
+      this.selection.clear();
+    }
+    this.showHidden = s.showHidden === true;
   }
 
   mount(container: HTMLElement, win: DesktopWindow): void {
@@ -177,11 +190,7 @@ class FinderInstance implements AppInstance {
 
   private setView(v: View): void {
     this.view = v;
-    try {
-      localStorage.setItem('lifo-desktop:finder-view', v);
-    } catch {
-      /* fine */
-    }
+    this.ctx.settings.setAppPref('finder', 'view', v);
     this.renderBody();
   }
 
@@ -201,7 +210,7 @@ class FinderInstance implements AppInstance {
   }
 
   private visible(): Entry[] {
-    return this.entries.filter((e) => (this.showHidden || !e.name.startsWith('.')) && (!this.filter || e.name.toLowerCase().includes(this.filter)));
+    return this.entries.filter((e) => (this.showHidden || (!e.name.startsWith('.') && e.path !== LIBRARY)) && (!this.filter || e.name.toLowerCase().includes(this.filter)));
   }
 
   // ─── Rendering ───

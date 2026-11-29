@@ -256,6 +256,37 @@ describe('desktop command', () => {
     expect((await run(f, ['install'])).code).toBe(2);
   });
 
+  it('saves a snapshot to a file in the box, and restores one', async () => {
+    const saved = await run(f, ['snapshot', 'save', 'snaps/before.tar.gz']);
+    expect(saved.code).toBe(0);
+    expect(saved.out).toMatch(/^saved ~\/snaps\/before\.tar\.gz \(32 B, 2 windows\)\n$/);
+    expect(f.bytes.get('/home/user/snaps/before.tar.gz')?.[0]).toBe(0x1f);
+    expect(f.snapshotCalls.at(-1)).toEqual(['save', { full: false }]);
+
+    // With no file: a timestamped name in the shell's folder; --full keeps node_modules and caches.
+    const full = await run(f, ['snapshot', 'save', '--full', '--json']);
+    expect(JSON.parse(full.out)).toMatchObject({ path: expect.stringMatching(/^\/home\/user\/lifo-desktop-\d{12}\.tar\.gz$/), bytes: 32, full: true });
+    expect(f.snapshotCalls.at(-1)).toEqual(['save', { full: true }]);
+
+    const restored = await run(f, ['snapshot', 'restore', 'snaps/before.tar.gz']);
+    expect(restored.code).toBe(0);
+    expect(restored.out).toBe('restored ~/snaps/before.tar.gz (saved 2026-11-30 10:00 UTC): 2 windows; waiting for clock\n');
+    expect(f.snapshotCalls.at(-1)).toEqual(['restore', 32, { force: false }]);
+    await run(f, ['snapshot', 'restore', '/home/user/snaps/before.tar.gz', '--force']);
+    expect(f.snapshotCalls.at(-1)).toEqual(['restore', 32, { force: true }]);
+  });
+
+  it('says what is wrong with a snapshot command', async () => {
+    expect((await run(f, ['snapshot'])).code).toBe(2);
+    expect((await run(f, ['snapshot', 'restore'])).code).toBe(2);
+    const missing = await run(f, ['snapshot', 'restore', 'nope.tar.gz']);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain('no such file: /home/user/nope.tar.gz');
+    const notGz = await run(f, ['snapshot', 'restore', '/home/user/page.html']);
+    expect(notGz.code).toBe(2);
+    expect(notGz.err).toContain('not a snapshot');
+  });
+
   it('opens a URL scheme with the app that declares it', async () => {
     await run(f, ['install', 'lifo-app-clock']);
     const r = await run(f, ['open', 'clock://alarm/7', '--json']);

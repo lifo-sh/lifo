@@ -165,7 +165,7 @@ processes and servers. Nothing is sent to a server.
 Shortcuts (Option is ⌥):
 ⌥Space Spotlight · ⌥Tab switch apps · ⌥W close window · ⌥Q quit app · ⌥N new window · ⌥M minimize · F3 show all windows
 
-Your files are kept in this browser (IndexedDB). Lifo menu → Download Snapshot saves them as a file.
+Your files are kept in this browser (IndexedDB). Lifo menu → Save Snapshot… saves them as a file, with your settings and open windows.
 `;
 
 export function formatBytes(n: number): string {

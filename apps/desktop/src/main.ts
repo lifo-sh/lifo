@@ -19,8 +19,10 @@ import { Spotlight } from './core/Spotlight';
 import { AppSwitcher } from './core/AppSwitcher';
 import { FileOps } from './core/files';
 import { Settings, WALLPAPERS } from './core/settings';
+import { Session } from './core/session';
+import { DesktopSnapshots } from './core/snapshot';
 import { installShortcuts } from './core/shortcuts';
-import { h, download, pickFile, confirmDialog, infoDialog, type MenuEntry } from './core/ui';
+import { h, download, pickFile, confirmDialog, choiceDialog, infoDialog, type MenuEntry } from './core/ui';
 import { LIFO_MARK } from './icons';
 import { PINNED, BUNDLED_APPS, SYSTEM_ORDER, SYSTEM_VERSION, provideSystemModules, registerInternalApps, systemBundleFiles } from './apps/index';
 import { AppPackages } from './core/packages';
@@ -31,7 +33,7 @@ import { ExampleRunner } from './examples/runner';
 import type { AppContext, MenuCategory } from './types';
 import { firefoxSupport } from './apps/firefox/support';
 import { Notifications } from './core/Notifications';
-import { createDesktopAPI, createDesktopCommand, appFromSpec, createPanel, type DesktopAPI, type MenuItemSpec } from './api';
+import { createDesktopAPI, createDesktopCommand, appFromSpec, createPanel, snapshotFileName, DesktopError, type DesktopAPI, type MenuItemSpec } from './api';
 import { contentInstance } from './api/webapp';
 
 let esbuildWarm: Promise<void> | null = null;
@@ -52,6 +54,8 @@ function warmEsbuild(box: DesktopBox): Promise<void> {
 
 async function boot() {
   const root = document.getElementById('desktop-root')!;
+  // From localStorage's copy until the box has loaded (the splash screen's appearance), then
+  // from the preferences file in the box (core/settings.ts).
   const settings = new Settings();
   const applyTheme = () => {
     document.documentElement.dataset.theme = settings.theme();
@@ -65,9 +69,11 @@ async function boot() {
   progress(15);
 
   const box = await DesktopBox.create();
+  settings.attach(box.vfs);
   progress(70);
 
   const bus = new EventBus();
+  settings.onChange(() => bus.emit('settings:change', {}));
   const registry = new AppRegistry();
   /** The Dock's pinned apps; the API pins and unpins in place. */
   const pinned = [...PINNED];
@@ -138,6 +144,23 @@ async function boot() {
   const desktop = new Desktop(root, { box, settings, files, open: (p) => ctx.open(p), launch: (id, arg) => ctx.launch(id, arg), blur: () => wm.blurAll() });
   wm = new WindowManager(bus, desktop.windowLayer, settings);
 
+  // The open windows, saved in the box as they change and reopened at startup (core/session.ts).
+  const session = new Session({ wm, registry, bus, context: () => ctx });
+  const savedSession = session.attach(box.vfs);
+
+  /** Close every window; without force, first ask each app that may refuse (unsaved changes), and close none if one does. */
+  const closeAll = async (force: boolean): Promise<boolean> => {
+    if (!force) {
+      for (const w of wm.getAllWindows()) {
+        if (!w.appInstance?.canClose || !wm.getWindow(w.state.id)) continue;
+        wm.focusWindow(w.state.id);
+        if (!(await w.appInstance.canClose())) return false;
+      }
+    }
+    await Promise.all(wm.getAllWindows().map((w) => wm.closeWindow(w.state.id, true)));
+    return true;
+  };
+
   const menuModel = (): MenuModel => {
     const focused = wm.getFocusedWindow();
     const appId = focused?.state.appId ?? 'finder';
@@ -164,7 +187,7 @@ async function boot() {
     { label: 'System Settings…', action: () => ctx.launch('settings') },
     { label: 'Activity Monitor', action: () => ctx.launch('activity') },
     { separator: true, label: '' },
-    { label: 'Download Snapshot', action: () => void downloadSnapshot() },
+    { label: 'Save Snapshot…', action: () => void downloadSnapshot() },
     { label: 'Restore Snapshot…', action: () => void restoreSnapshot() },
     { separator: true, label: '' },
     { label: 'Show All Windows', shortcut: 'F3', action: () => wm.toggleOverview() },
@@ -272,19 +295,54 @@ async function boot() {
     infoDialog(name, h('div', { class: 'lf-about-app' }, h('div', { class: 'lf-about-app-icon', html: icon }), h('p', {}, `${name} for Lifo Desktop`), h('p', { class: 'lf-muted' }, 'Runs in this tab, on the same Lifo box as every other app.')));
   };
 
+  // ─── Snapshots: the box, with the desktop's settings and windows in it (core/snapshot.ts) ───
+
+  const snapshots = new DesktopSnapshots({
+    exportSnapshot: (opts) => box.sandbox.exportSnapshot(opts),
+    importSnapshot: (data) => box.sandbox.importSnapshot(data),
+    settings,
+    session,
+    bus,
+    closeAll,
+    // The snapshot may hold other installed apps, or system apps from another desktop version.
+    afterImport: async () => {
+      await packages.materializeSystem(BUNDLED_APPS.map(systemBundleFiles), SYSTEM_VERSION, (url) => fetch(url).then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)));
+      const found = await packages.scan();
+      for (const err of found.errors) console.warn('[desktop] an app in the snapshot could not load:', err);
+    },
+  });
+
   const downloadSnapshot = async () => {
-    const bytes = await box.sandbox.exportSnapshot();
-    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-    download(`lifo-box-${stamp}.tar.gz`, bytes, 'application/gzip');
+    const choice = await choiceDialog(
+      'Save a snapshot of this desktop?',
+      'A .tar.gz of the box with the desktop in it: your files, settings, apps and open windows. node_modules and .cache folders are left out (npm install brings them back); Save Everything keeps them too.',
+      [{ label: 'Cancel' }, { label: 'Save Everything' }, { label: 'Save', primary: true }],
+    );
+    if (choice !== 1 && choice !== 2) return;
+    try {
+      const bytes = await snapshots.save({ full: choice === 1 });
+      download(snapshotFileName(), bytes, 'application/gzip');
+    } catch (e) {
+      infoDialog('The snapshot could not be saved', h('p', {}, String((e as Error)?.message ?? e)));
+    }
   };
 
   const restoreSnapshot = async () => {
     const file = await pickFile('.gz,.tgz,application/gzip');
     if (!file) return;
-    const ok = await confirmDialog('Restore this snapshot?', `Files from “${file.name}” are written into the box, replacing files with the same paths.`, 'Restore');
+    const ok = await confirmDialog(
+      `Restore “${file.name}”?`,
+      'The desktop comes back as it was when the snapshot was saved: its files, settings, apps and windows. Open windows close first. Files in the box with the same paths are replaced; other files stay.',
+      'Restore',
+    );
     if (!ok) return;
-    await box.sandbox.importSnapshot(new Uint8Array(await file.arrayBuffer()));
-    bus.emit('trash:change', {});
+    try {
+      const r = await api.snapshot.restore(file);
+      notifications.show({ title: 'Snapshot restored', body: `${file.name}: ${r.windows.length} window${r.windows.length === 1 ? '' : 's'} back${r.waiting.length ? `, waiting for ${r.waiting.join(', ')}` : ''}.`, appId: 'finder' });
+    } catch (e) {
+      const refused = e instanceof DesktopError && e.code === 'refused';
+      infoDialog(refused ? 'The snapshot was not restored' : 'The snapshot could not be restored', h('p', {}, String((e as Error)?.message ?? e)));
+    }
   };
 
   const restart = async () => {
@@ -413,6 +471,7 @@ async function boot() {
       set: (id, on) => settings.setOpensAtLogin(id, on),
     },
     examples,
+    snapshots,
   });
 
   box.registry.register('desktop', createDesktopCommand(() => api));
@@ -423,7 +482,7 @@ async function boot() {
   const w = window as unknown as { lifo?: Record<string, unknown>; __lifoDesktop?: unknown };
   w.lifo = { ...(w.lifo ?? {}), desktop: api };
   // Exposed for debugging in development, and for tests that drive the desktop.
-  w.__lifoDesktop = { box, wm, registry, ctx, settings, api, examples, wallpapers: WALLPAPERS.map((x) => x.id) };
+  w.__lifoDesktop = { box, wm, registry, ctx, settings, session, snapshots, api, examples, wallpapers: WALLPAPERS.map((x) => x.id) };
 
   progress(100);
   await new Promise((r) => setTimeout(r, 250));
@@ -437,11 +496,18 @@ async function boot() {
   packages.watch();
   w.__lifoDesktop = { ...(w.__lifoDesktop as object), packages };
 
-  // Login items: the apps that open at startup, in registry order (Finder first, so the last
-  // one, Examples by default, is in front).
+  // The windows that were open last time, as macOS reopens them (System Settings > Login Items
+  // turns that off). Then the login items: all of them when there was no session to reopen (a
+  // first start), else only the ones the person switched on that aren't open already. In registry
+  // order: Finder first, so the last one (Examples by default) is in front.
+  const reopened = savedSession && settings.get('reopenWindows') ? session.reopen(savedSession) : null;
+  const explicit = settings.get('openAtLogin');
   for (const def of registry.getAll()) {
-    if (settings.opensAtLogin(def.id, !!def.launchAtStartup)) registry.launch(def.id, ctx);
+    if (!settings.opensAtLogin(def.id, !!def.launchAtStartup)) continue;
+    if (reopened && (explicit[def.id] !== true || wm.getWindowsByApp(def.id).length || reopened.waiting.some((s) => s.appId === def.id))) continue;
+    registry.launch(def.id, ctx);
   }
+  session.start();
   window.dispatchEvent(new CustomEvent('lifo:desktop-ready', { detail: api }));
 }
 

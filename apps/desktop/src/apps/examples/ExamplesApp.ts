@@ -208,11 +208,17 @@ class ExamplesInstance implements AppInstance {
   openArg(arg: string): void {
     if (this.ctx.desktop.examples.get(arg)) void this.open(arg);
   }
+
+  /** Reopened from a session: the window comes back, the example it was opened to run doesn't run again. */
+  restored = false;
+  restoreState(): void {
+    this.restored = true;
+  }
 }
 
 /** The app's entry (its package.json's lifo.app.entry): a window's instance. */
 export function createInstance(ctx: AppContext, arg?: string): AppInstance {
   const inst = new ExamplesInstance(ctx);
-  if (arg) setTimeout(() => inst.openArg(arg), 0);
+  if (arg) setTimeout(() => !inst.restored && inst.openArg(arg), 0);
   return inst;
 }

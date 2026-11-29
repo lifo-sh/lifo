@@ -77,8 +77,17 @@ export interface AppWindow {
   readonly id: string;
   /** The launch argument (a path, a URL, anything the app understands). */
   readonly arg?: string;
+  /** True when the window is being reopened from a saved session (a reload, a restored snapshot). */
+  readonly restored: boolean;
+  /** When it's reopened: what the function given to onSaveState() returned when the session was saved. */
+  readonly restoredState?: unknown;
   setTitle(title: string): void;
   close(): void;
+  /**
+   * Keep some state of this window in the session (and in snapshots): `fn` is called whenever the
+   * desktop saves the session and returns any JSON value; it comes back as `restoredState`.
+   */
+  onSaveState(fn: () => unknown): void;
 }
 
 /** A web or custom app, the short form apps.register() takes. */
@@ -185,6 +194,27 @@ export interface OpenExampleOptions {
   wait?: boolean;
 }
 
+export interface SnapshotSaveOptions {
+  /** Keep node_modules and .cache folders too (they're left out by default). */
+  full?: boolean;
+  /** Folder names to leave out, instead of node_modules and .cache ([] keeps everything). */
+  exclude?: string[];
+}
+
+export interface SnapshotRestoreOptions {
+  /** Close the open windows without asking their apps (unsaved changes are lost). */
+  force?: boolean;
+}
+
+export interface SnapshotRestoreResult {
+  /** When the snapshot was saved, from its manifest. */
+  savedAt: string | null;
+  /** The windows it brought back, frontmost first (with new ids). */
+  windows: WindowInfo[];
+  /** Apps whose windows wait to open until the app is registered (apps a host page adds). */
+  waiting: string[];
+}
+
 export type DesktopErrorCode = 'not_found' | 'invalid' | 'refused' | 'unavailable';
 
 /** Every API failure is one of these; the `desktop` command maps them to exit codes. */
@@ -238,7 +268,7 @@ export interface DesktopAPI {
     unregister(appId: string): Promise<boolean>;
     /** Close all of an app's windows; false when one refused. */
     quit(appId: string, opts?: { force?: boolean }): Promise<boolean>;
-    /** Open the app when the desktop starts, or not. Remembered in this browser. */
+    /** Open the app when the desktop starts, or not. Kept in the preferences file in the box. */
     setLaunchAtStartup(appId: string, on: boolean): AppInfo;
     /**
      * Install an app package: an npm package name ("lifo-app-clock", "@me/app@1.2.0") or a folder
@@ -283,6 +313,23 @@ export interface DesktopAPI {
   menu: {
     /** A menu of your own in the menu bar, after the focused app's menus. Returns a remover. */
     add(menu: { label: string; items: MenuItemSpec[] }): () => void;
+  };
+
+  /**
+   * Snapshots of the whole desktop. The desktop keeps its state in its box (preferences in
+   * ~/Library/Preferences/lifo.desktop.json, open windows in ~/Library/Application Support/Lifo
+   * Desktop/session.json, apps in /Applications), so the box's snapshot carries it.
+   */
+  snapshot: {
+    /** The box as a .tar.gz, with the desktop's settings and windows as they are now. */
+    save(opts?: SnapshotSaveOptions): Promise<Uint8Array>;
+    /**
+     * Bring the desktop back to a snapshot, in the page (no reload): the windows close (apps may
+     * ask to save first; a refusal stops the restore and throws "refused"), the snapshot's files
+     * are written into the box (replacing files at the same paths, keeping others), then its
+     * settings, apps and windows come back.
+     */
+    restore(data: Uint8Array | ArrayBuffer | Blob, opts?: SnapshotRestoreOptions): Promise<SnapshotRestoreResult>;
   };
 
   /** Subscribe to a desktop event; returns the unsubscribe function. */

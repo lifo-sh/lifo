@@ -120,7 +120,7 @@ export class WindowManager implements WindowHost {
     y = Math.min(Math.max(a.y, y), a.y + a.height - height);
     if (compactMode()) ({ x, y, width, height } = a);
 
-    const state: WindowState = { id, appId: def.id, title: instance.getTitle(), x, y, width, height, minimized: false, maximized: compactMode(), zIndex: ++this.z };
+    const state: WindowState = { id, appId: def.id, title: instance.getTitle(), x, y, width, height, minimized: false, maximized: compactMode(), zIndex: ++this.z, ...(opts?.arg !== undefined && { arg: opts.arg }) };
     const win = new DesktopWindow(state, this, def.chrome ?? 'standard', def.minSize ?? { width: 320, height: 200 });
     win.appInstance = instance;
     this.windows.set(id, win);
@@ -129,6 +129,27 @@ export class WindowManager implements WindowHost {
     instance.mount(win.contentEl, win);
     this.focusWindow(id);
     this.bus.emit('window:open', { windowId: id, appId: def.id });
+    return win;
+  }
+
+  /**
+   * Reopen a window from a saved session: at its saved bounds (kept on this screen), maximized or
+   * minimized as it was, without the animations. It's focused, like any new window; the session
+   * then focuses the one that had focus.
+   */
+  openSaved(def: AppDefinition, instance: AppInstance, saved: { x: number; y: number; width: number; height: number; arg?: string; title?: string; maximized?: boolean; minimized?: boolean; restoreBounds?: Rect }): DesktopWindow {
+    const normal = saved.maximized && saved.restoreBounds ? saved.restoreBounds : saved;
+    const win = this.createWindow(def, instance, { x: normal.x, y: normal.y, width: normal.width, height: normal.height, arg: saved.arg });
+    if (saved.title && win.state.title === def.name) this.setTitle(win.state.id, saved.title);
+    if (saved.maximized && !compactMode()) win.place(this.area(), { maximized: true });
+    if (saved.minimized) {
+      if (this.focusedId === win.state.id) {
+        win.setFocused(false);
+        this.focusedId = null;
+      }
+      void win.minimize(false);
+      this.bus.emit('window:minimize', { windowId: win.state.id, appId: def.id });
+    }
     return win;
   }
 

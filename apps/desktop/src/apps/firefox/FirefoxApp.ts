@@ -35,6 +35,8 @@ export class FirefoxInstance implements AppInstance {
   private poll = 0;
   private pending: string | null;
   private gone = false;
+  /** The page it showed when last asked (for the session). */
+  private lastUrl: string | null = null;
 
   constructor(
     private ctx: AppContext,
@@ -137,6 +139,7 @@ export class FirefoxInstance implements AppInstance {
     try {
       const page = await this.frame.info();
       if (this.gone) return;
+      if (page.url && page.url !== 'about:blank') this.lastUrl = page.url;
       this.ctx.windowManager.setTitle(this.win.state.id, page.title || (page.url && page.url !== 'about:blank' ? page.url : 'Firefox'));
     } catch {
       /* a navigation in progress; next tick */
@@ -145,6 +148,17 @@ export class FirefoxInstance implements AppInstance {
 
   openArg(url: string): void {
     if (url.trim()) void this.go(url.trim());
+  }
+
+  /** The session keeps the page it shows (Firefox starts again and goes there). */
+  saveState(): unknown {
+    const url = this.lastUrl ?? this.pending;
+    return url ? { url } : undefined;
+  }
+
+  restoreState(state: unknown): void {
+    const url = (state as { url?: unknown } | undefined)?.url;
+    if (typeof url === 'string' && url.trim()) this.pending = url.trim();
   }
 
   unmount(): void {

@@ -115,6 +115,11 @@ export class DesktopWindow {
     return { x: this.state.x, y: this.state.y, width: this.state.width, height: this.state.height };
   }
 
+  /** The bounds it has when it isn't maximized: where a zoomed window goes back to. */
+  normalBounds(): Rect {
+    return this.state.maximized && this.preZoom ? { ...this.preZoom } : this.bounds();
+  }
+
   setBounds(r: Rect, animate = false): void {
     Object.assign(this.state, r);
     if (animate && !reducedMotion()) {
@@ -187,9 +192,9 @@ export class DesktopWindow {
 
   // ─── Minimize into the Dock, and back ───
 
-  async minimize(): Promise<void> {
+  async minimize(animate = true): Promise<void> {
     this.state.minimized = true;
-    const target = this.host.dockTarget(this.state.appId, this.state.id);
+    const target = animate ? this.host.dockTarget(this.state.appId, this.state.id) : null;
     if (target && !reducedMotion()) {
       const r = this.el.getBoundingClientRect();
       const dx = target.left + target.width / 2 - (r.left + r.width / 2);
