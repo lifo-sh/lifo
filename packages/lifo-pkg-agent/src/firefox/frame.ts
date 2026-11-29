@@ -21,6 +21,8 @@ export interface PageInfo {
   title: string;
   loading: boolean;
   ready: string;
+  /** Set on Firefox's error page ("Problem loading page"): its code, e.g. connectionFailure. */
+  error?: string;
   scrollY: number;
   viewport: number;
   height: number;
@@ -266,7 +268,8 @@ export class FirefoxFrame {
       const now = await this.info();
       if (now.loading || now.ready === 'loading') sawLoad = true;
       const changed = !before || now.url !== before.url;
-      const settled = !now.loading && now.ready === 'complete';
+      // An error page never reaches readyState "complete" in this build; it is as loaded as it gets.
+      const settled = !now.loading && (now.ready === 'complete' || !!now.error);
       if (settled && (sawLoad || changed) && Date.now() - startedAt > 150) return now;
       if (settled && !sawLoad && Date.now() - startedAt > settleMs) return now;
       if (Date.now() - startedAt > timeoutMs) return now;
