@@ -416,7 +416,7 @@ class CodeInstance implements AppInstance {
 
   getTitle(): string {
     const project = this.root === HOME ? 'Home' : basename(this.root);
-    return this.active ? `${basename(this.active.path)} — ${project}` : project;
+    return this.active ? `${basename(this.active.path)} · ${project}` : project;
   }
 
   openArg(arg: string): void {

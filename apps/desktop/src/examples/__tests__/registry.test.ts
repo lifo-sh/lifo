@@ -28,7 +28,7 @@ describe('example registry', () => {
       expect(CATEGORIES).toContain(e.category);
       expect(e.logo.startsWith('<svg')).toBe(true);
       expect(e.description.length).toBeLessThan(80);
-      expect(e.description).not.toContain('—');
+      expect(e.description).not.toContain('\u2014');
     }
   });
 
