@@ -1,6 +1,7 @@
 // Window manager: creates windows for app instances, keeps focus and stacking order, minimizes
 // into the Dock, zooms, snaps, remembers each app's last window size and position, and shows all
-// windows side by side (Mission Control-lite).
+// windows side by side (Mission Control-lite). Window ids are w1, w2, … in the order windows
+// open; an id is never reused while the page lives, so a script can hold on to one.
 
 import { DesktopWindow, type Rect, type WindowHost } from './Window';
 import type { EventBus } from './EventBus';
@@ -11,10 +12,19 @@ import { h } from './ui';
 export const MENUBAR_HEIGHT = 28;
 const CASCADE = 26;
 
+export type SnapPosition = 'left' | 'right' | 'top' | 'bottom' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'center' | 'full';
+export const SNAP_POSITIONS: SnapPosition[] = ['left', 'right', 'top', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right', 'center', 'full'];
+
+type Reported = Rect & { maximized: boolean };
+const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), Math.max(lo, hi));
+
 export class WindowManager implements WindowHost {
   private windows = new Map<string, DesktopWindow>();
   private z = 100;
+  private seq = 0;
   private cascade = 0;
+  /** The bounds last announced for each window, so move/resize/maximize events fire on change only. */
+  private reported = new Map<string, Reported>();
   private focusedId: string | null = null;
   private snapEl: HTMLElement;
   private overviewOn = false;
@@ -30,7 +40,10 @@ export class WindowManager implements WindowHost {
     this.snapEl = h('div', { class: 'lf-snap-preview' });
     layer.append(this.snapEl);
     window.addEventListener('resize', () => {
-      for (const w of this.windows.values()) w.fitToArea();
+      for (const w of this.windows.values()) {
+        w.fitToArea();
+        this.report(w);
+      }
     });
   }
 
@@ -74,12 +87,26 @@ export class WindowManager implements WindowHost {
   boundsChanged(win: DesktopWindow): void {
     if (!win.state.maximized && !compactMode()) this.settings.rememberBounds(win.state.appId, win.bounds());
     win.appInstance?.onResize?.();
+    this.report(win);
+  }
+
+  /** Emit window:move / resize / maximize / unmaximize for what changed since the last report. */
+  private report(win: DesktopWindow): void {
+    const s = win.state;
+    if (!this.windows.has(s.id)) return;
+    const prev = this.reported.get(s.id);
+    this.reported.set(s.id, { x: s.x, y: s.y, width: s.width, height: s.height, maximized: s.maximized });
+    if (!prev) return;
+    const ev = { windowId: s.id, appId: s.appId };
+    if (prev.maximized !== s.maximized) this.bus.emit(s.maximized ? 'window:maximize' : 'window:unmaximize', ev);
+    if (prev.x !== s.x || prev.y !== s.y) this.bus.emit('window:move', { ...ev, x: s.x, y: s.y });
+    if (prev.width !== s.width || prev.height !== s.height) this.bus.emit('window:resize', { ...ev, width: s.width, height: s.height });
   }
 
   // ─── Lifecycle ───
 
   createWindow(def: AppDefinition, instance: AppInstance, opts?: Partial<WindowState>): DesktopWindow {
-    const id = `win-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const id = `w${++this.seq}`;
     const a = this.area();
     const size = def.size ?? { width: 760, height: 500 };
     const remembered = this.settings.boundsFor(def.id);
@@ -97,6 +124,7 @@ export class WindowManager implements WindowHost {
     const win = new DesktopWindow(state, this, def.chrome ?? 'standard', def.minSize ?? { width: 320, height: 200 });
     win.appInstance = instance;
     this.windows.set(id, win);
+    this.reported.set(id, { ...win.bounds(), maximized: state.maximized });
     this.layer.append(win.el);
     instance.mount(win.contentEl, win);
     this.focusWindow(id);
@@ -107,8 +135,9 @@ export class WindowManager implements WindowHost {
   setTitle(id: string, title: string): void {
     const win = this.windows.get(id);
     if (!win) return;
+    if (win.state.title === title) return;
     win.setTitle(title);
-    this.bus.emit('window:title', { windowId: id, title });
+    this.bus.emit('window:title', { windowId: id, appId: win.state.appId, title });
   }
 
   focusWindow(id: string): void {
@@ -152,6 +181,7 @@ export class WindowManager implements WindowHost {
       if (!(await win.appInstance.canClose())) return false;
     }
     this.windows.delete(id);
+    this.reported.delete(id);
     await win.animateClose();
     win.appInstance?.unmount();
     win.el.remove();
@@ -165,10 +195,78 @@ export class WindowManager implements WindowHost {
     return true;
   }
 
-  async quitApp(appId: string): Promise<void> {
+  /** Close every window of an app; false when one of them refused (unsaved changes). */
+  async quitApp(appId: string, force = false): Promise<boolean> {
     for (const w of this.getWindowsByApp(appId)) {
-      if (!(await this.closeWindow(w.state.id))) return;
+      if (!(await this.closeWindow(w.state.id, force))) return false;
     }
+    return true;
+  }
+
+  // ─── Placement (the public API and the menus use these) ───
+
+  /**
+   * Move and/or resize a window. Sizes stay at least the app's minimum, the title bar stays below
+   * the menu bar with at least 80px of it on screen. A maximized window stops being maximized.
+   * Phones and narrow windows (compact mode) keep every window full-screen, so this does nothing.
+   */
+  setWindowBounds(id: string, r: Partial<Rect>, animate = false): void {
+    const win = this.windows.get(id);
+    if (!win || compactMode()) return;
+    const a = this.area();
+    const cur = win.bounds();
+    const width = Math.max(win.minSize.width, Math.round(r.width ?? cur.width));
+    const height = Math.max(win.minSize.height, Math.round(r.height ?? cur.height));
+    const x = clamp(Math.round(r.x ?? cur.x), a.x - width + 80, a.x + a.width - 80);
+    const y = clamp(Math.round(r.y ?? cur.y), a.y, a.y + a.height - 40);
+    win.place({ x, y, width, height }, { animate });
+  }
+
+  maximizeWindow(id: string): void {
+    const win = this.windows.get(id);
+    if (!win) return;
+    if (win.state.minimized) this.focusWindow(id);
+    win.maximize();
+  }
+
+  unmaximizeWindow(id: string): void {
+    this.windows.get(id)?.unmaximize();
+  }
+
+  /** Un-minimize (and focus) a minimized window; otherwise un-maximize a maximized one. */
+  restoreWindow(id: string): void {
+    const win = this.windows.get(id);
+    if (!win) return;
+    if (win.state.minimized) this.focusWindow(id);
+    else if (win.state.maximized) win.unmaximize();
+  }
+
+  /** Tile a window: a half or a quarter of the desktop, centered, or the full area. */
+  snapWindow(id: string, pos: SnapPosition): void {
+    const win = this.windows.get(id);
+    if (!win || compactMode()) return;
+    if (win.state.minimized) this.focusWindow(id);
+    if (pos === 'full') return win.maximize();
+    const a = this.area();
+    const hw = Math.round(a.width / 2);
+    const hh = Math.round(a.height / 2);
+    const left = { x: a.x, width: hw };
+    const right = { x: a.x + hw, width: a.width - hw };
+    const top = { y: a.y, height: hh };
+    const bottom = { y: a.y + hh, height: a.height - hh };
+    const full = { x: a.x, y: a.y, width: a.width, height: a.height };
+    const cur = win.state.maximized ? { width: Math.min(win.minSize.width * 2, a.width), height: Math.min(win.minSize.height * 2, a.height) } : win.bounds();
+    const rect: Rect =
+      pos === 'center'
+        ? { width: cur.width, height: cur.height, x: a.x + Math.round((a.width - cur.width) / 2), y: a.y + Math.round((a.height - cur.height) / 2) }
+        : {
+            ...full,
+            ...(pos.includes('left') ? left : pos.includes('right') ? right : {}),
+            ...(pos.startsWith('top') ? top : pos.startsWith('bottom') ? bottom : {}),
+          };
+    rect.width = Math.max(rect.width, win.minSize.width);
+    rect.height = Math.max(rect.height, win.minSize.height);
+    win.place(rect, { animate: true });
   }
 
   async minimizeWindow(id: string): Promise<void> {

@@ -23,7 +23,6 @@ import { h, download, pickFile, confirmDialog, infoDialog, type MenuEntry } from
 import { LIFO_MARK } from './icons';
 import { registerBuiltinApps, PINNED } from './apps/index';
 import { newTerminalTab } from './apps/terminal/TerminalApp';
-import { showSettingsPane } from './apps/settings/SettingsApp';
 import type { AppContext, MenuCategory } from './types';
 import { finderDefinition } from './apps/finder/FinderApp';
 
@@ -62,19 +61,13 @@ async function boot() {
     settings,
     files,
     open(path: string) {
-      if (!box.vfs.exists(path)) return;
-      if (box.vfs.stat(path).type === 'directory') return void registry.launch('finder', ctx, path);
+      if (!box.vfs.exists(path)) return null;
+      if (box.vfs.stat(path).type === 'directory') return registry.launch('finder', ctx, path);
       const app = registry.appsForFile(path)[0];
-      if (app) registry.launch(app.id, ctx, path);
+      return app ? registry.launch(app.id, ctx, path) : null;
     },
     launch(appId: string, arg?: string) {
-      const existing = wm.getWindowsByApp(appId)[0];
-      if (appId === 'settings' && existing && arg) {
-        showSettingsPane(existing.appInstance, arg);
-        wm.focusWindow(existing.state.id);
-        return;
-      }
-      registry.launch(appId, ctx, arg);
+      return registry.launch(appId, ctx, arg);
     },
   };
 
