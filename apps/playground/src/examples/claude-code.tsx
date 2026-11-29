@@ -43,6 +43,9 @@ export default function ClaudeCodeExample() {
         ANTHROPIC_CUSTOM_HEADERS: 'anthropic-dangerous-direct-browser-access: true',
         DISABLE_AUTOUPDATER: '1',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+        // The fullscreen renderer (alternate screen, clears it on start), as most people get it:
+        // its default comes from a remote flag, which turning off non-essential traffic skips.
+        CLAUDE_CODE_NO_FLICKER: '1',
       }}
     />
   );
