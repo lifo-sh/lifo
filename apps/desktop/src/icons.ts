@@ -1,66 +1,124 @@
-// Original icons for Lifo Desktop: app tiles (64×64 rounded squares with a gradient and a glyph),
-// file-type icons, and small stroke glyphs for toolbars and menus. No third-party artwork.
+// Icons for Lifo Desktop: app tiles in the macOS shape (a squircle with a soft shadow, layered
+// gradients and a lit edge), file-type icons, and small stroke glyphs for toolbars and menus.
+// Lifo's own drawings, except Firefox's, which is Mozilla's logo (from the Firefox build the app
+// runs), used to name that app.
+import firefoxLogo from './assets/firefox-logo.webp';
 
 let gid = 0;
 const uid = (p: string) => `${p}${++gid}`;
 
-function tile(bg: [string, string], glyph: string, opts: { ring?: string } = {}): string {
-  const id = uid('g');
-  const hl = uid('h');
+/** The macOS app-icon outline (a superellipse) inside a 64x64 box, with room for the shadow. */
+const SQUIRCLE = 'M32 4.5c17.6 0 22.6 0 25.2 2.6S60 14.4 60 32s0 22.6-2.6 25.2S49.6 60 32 60s-22.6 0-25.2-2.6S4 49.6 4 32s0-22.6 2.6-25.2S14.4 4.5 32 4.5z';
+
+function tile(bg: [string, string], glyph: string | ((ids: { clip: string }) => string), opts: { ring?: string; sheen?: number } = {}): string {
+  const fill = uid('f');
+  const sheen = uid('s');
+  const shadow = uid('d');
+  const clip = uid('c');
+  const body = typeof glyph === 'function' ? glyph({ clip }) : glyph;
   return `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg[0]}"/><stop offset="1" stop-color="${bg[1]}"/></linearGradient>
-    <linearGradient id="${hl}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="${fill}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg[0]}"/><stop offset="1" stop-color="${bg[1]}"/></linearGradient>
+    <radialGradient id="${sheen}" cx=".5" cy="0" r=".9"><stop offset="0" stop-color="#fff" stop-opacity="${opts.sheen ?? 0.22}"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <filter id="${shadow}" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="1.2" stdDeviation="1.3" flood-color="#000" flood-opacity=".35"/></filter>
+    <clipPath id="${clip}"><path d="${SQUIRCLE}"/></clipPath>
   </defs>
-  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#${id})"/>
-  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#${hl})"/>
-  <rect x="3.5" y="3.5" width="57" height="57" rx="13.5" fill="none" stroke="${opts.ring ?? 'rgba(255,255,255,.18)'}"/>
-  ${glyph}
+  <g filter="url(#${shadow})"><path d="${SQUIRCLE}" fill="url(#${fill})"/></g>
+  <g clip-path="url(#${clip})">${body}</g>
+  <path d="${SQUIRCLE}" fill="url(#${sheen})"/>
+  <path d="${SQUIRCLE}" fill="none" stroke="${opts.ring ?? 'rgba(255,255,255,.22)'}" stroke-width=".8"/>
 </svg>`;
 }
 
+/** A gear's outline: `teeth` teeth around (cx, cy). */
+function gear(cx: number, cy: number, outer: number, inner: number, teeth: number): string {
+  const pts: string[] = [];
+  for (let i = 0; i < teeth * 4; i++) {
+    const a = (Math.PI * 2 * i) / (teeth * 4) - Math.PI / 2;
+    const r = i % 4 === 0 || i % 4 === 1 ? outer : inner;
+    pts.push(`${(cx + r * Math.cos(a)).toFixed(2)},${(cy + r * Math.sin(a)).toFixed(2)}`);
+  }
+  return `M${pts.join('L')}Z`;
+}
+
 export const APP_ICONS = {
-  finder: tile(['#4f8cff', '#1d4fd8'], `
-    <path d="M14 22a4 4 0 0 1 4-4h9l4 4h15a4 4 0 0 1 4 4v18a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4z" fill="#fff" fill-opacity=".95"/>
-    <path d="M14 27h36" stroke="#1d4fd8" stroke-opacity=".25" stroke-width="2"/>
-    <path d="M22 35l5 4-5 4" fill="none" stroke="#1d4fd8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M31 43h10" stroke="#1d4fd8" stroke-width="2.6" stroke-linecap="round"/>`),
-  terminal: tile(['#2a2e45', '#0f111a'], `
-    <path d="M17 24l9 8-9 8" fill="none" stroke="#9ece6a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="30" y="37" width="16" height="5" rx="2" fill="#9ece6a"/>`, { ring: 'rgba(255,255,255,.12)' }),
-  textedit: tile(['#fdfdfd', '#e6e6ea'], `
-    <rect x="17" y="12" width="30" height="40" rx="3" fill="#fff" stroke="#c9c9d1"/>
-    <path d="M22 21h20M22 27h20M22 33h14M22 39h17" stroke="#9aa0b4" stroke-width="2.2" stroke-linecap="round"/>
-    <path d="M45 30l6-6 3 3-6 6-4 1z" fill="#f59e0b" stroke="#b45309" stroke-width="1"/>`, { ring: 'rgba(0,0,0,.12)' }),
-  browser: tile(['#22d3ee', '#2563eb'], `
-    <circle cx="32" cy="32" r="16" fill="none" stroke="#fff" stroke-width="3"/>
-    <ellipse cx="32" cy="32" rx="7" ry="16" fill="none" stroke="#fff" stroke-width="2.4"/>
-    <path d="M16 32h32M19 24h26M19 40h26" stroke="#fff" stroke-width="2.2"/>`),
-  activity: tile(['#1f2937', '#030712'], `
-    <rect x="12" y="16" width="40" height="32" rx="4" fill="#0b1220" stroke="#334155"/>
-    <path d="M15 36h8l4-11 6 18 5-12 3 5h8" fill="none" stroke="#4ade80" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`),
-  settings: tile(['#9ca3af', '#4b5563'], `
-    <path d="M18 22h28M18 32h28M18 42h28" stroke="#f3f4f6" stroke-width="3" stroke-linecap="round"/>
-    <circle cx="26" cy="22" r="4.5" fill="#374151" stroke="#f3f4f6" stroke-width="2.5"/>
-    <circle cx="40" cy="32" r="4.5" fill="#374151" stroke="#f3f4f6" stroke-width="2.5"/>
-    <circle cx="30" cy="42" r="4.5" fill="#374151" stroke="#f3f4f6" stroke-width="2.5"/>`),
-  about: tile(['#1a1b26', '#0b0c14'], `
-    <path d="M18 24l9 8-9 8" fill="none" stroke="#9ece6a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="31" y="37" width="15" height="5" rx="2" fill="#9ece6a"/>`),
-  // Lifo's own drawing for the Firefox app (a globe wrapped in a flame), not Mozilla's logo.
-  firefox: tile(['#ffb02e', '#e8336d'], `
-    <circle cx="31" cy="35" r="13" fill="#3b1f7a"/>
-    <ellipse cx="31" cy="35" rx="5.5" ry="13" fill="none" stroke="#a78bfa" stroke-width="1.6"/>
-    <path d="M18.5 35h25M20.5 28h21M20.5 42h21" stroke="#a78bfa" stroke-width="1.6"/>
-    <path d="M13 33c0-11 8.5-20 19.5-20 5.5 0 10.5 2.2 14 6-4-.6-7.4.3-9.4 2.6 6.4 1.8 11 7.7 11 14.4 0 9-7.6 16-17 16-5 0-9.5-2.1-12.6-5.5 3 1.3 6.6 1.5 10 .3" fill="none" stroke="#fff3c4" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>`),
-  panel: tile(['#64748b', '#334155'], `
-    <rect x="14" y="16" width="36" height="32" rx="4" fill="#fff" fill-opacity=".95"/>
-    <path d="M14 24h36" stroke="#334155" stroke-opacity=".35" stroke-width="2"/>
-    <path d="M20 31h18M20 37h24M20 43h12" stroke="#64748b" stroke-width="2.4" stroke-linecap="round"/>`),
-  preview: tile(['#f472b6', '#7c3aed'], `
-    <rect x="15" y="17" width="34" height="30" rx="4" fill="#fff" fill-opacity=".95"/>
-    <circle cx="25" cy="27" r="4" fill="#f59e0b"/>
-    <path d="M17 45l11-11 7 7 5-5 9 9z" fill="#7c3aed" fill-opacity=".8"/>`),
+  // Files: a folder, front panel lifted off the back one.
+  finder: tile(['#6ab8ff', '#1f6cf0'], () => {
+    const back = uid('fb');
+    const front = uid('ff');
+    return `<defs>
+      <linearGradient id="${back}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d9ecff"/><stop offset="1" stop-color="#a9cdfb"/></linearGradient>
+      <linearGradient id="${front}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e3efff"/></linearGradient>
+    </defs>
+    <path d="M14 21.5a3.5 3.5 0 0 1 3.5-3.5h8.6c1 0 1.9.4 2.6 1.1l2.3 2.4h15.5a3.5 3.5 0 0 1 3.5 3.5V44a3.5 3.5 0 0 1-3.5 3.5h-29A3.5 3.5 0 0 1 14 44z" fill="url(#${back})"/>
+    <path d="M14 28.5a3 3 0 0 1 3-3h30a3 3 0 0 1 3 3V44a3.5 3.5 0 0 1-3.5 3.5h-29A3.5 3.5 0 0 1 14 44z" fill="url(#${front})" stroke="#ffffff" stroke-opacity=".7" stroke-width=".6"/>
+    <path d="M14 47c0 2 1.6 3 3.5 3h29c1.9 0 3.5-1 3.5-3" fill="none" stroke="#0b3fa8" stroke-opacity=".25" stroke-width="1.2"/>
+    <path d="M25 34.5l4 3-4 3M32 40.5h7" fill="none" stroke="#2a6fe8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }),
+  // Terminal: a dark screen in a bezel, with a prompt.
+  terminal: tile(['#4a4d58', '#16171c'], `
+    <rect x="11" y="13" width="42" height="38" rx="5" fill="#0c0d11" stroke="#000" stroke-opacity=".6"/>
+    <rect x="11" y="13" width="42" height="7" rx="5" fill="#2a2c33"/>
+    <rect x="11" y="17" width="42" height="3" fill="#2a2c33"/>
+    <circle cx="16" cy="16.5" r="1.3" fill="#ff5f57"/><circle cx="20" cy="16.5" r="1.3" fill="#febc2e"/><circle cx="24" cy="16.5" r="1.3" fill="#28c840"/>
+    <path d="M17.5 28l6 5-6 5" fill="none" stroke="#f2f2f2" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M27 40h10" stroke="#f2f2f2" stroke-width="2.6" stroke-linecap="round"/>`, { ring: 'rgba(255,255,255,.14)', sheen: 0.12 }),
+  // TextEdit: a page with a folded corner and a fountain pen.
+  textedit: tile(['#f4f4f6', '#d7d8de'], () => {
+    const page = uid('tp');
+    const pen = uid('tn');
+    return `<defs>
+      <linearGradient id="${page}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#f1f1f4"/></linearGradient>
+      <linearGradient id="${pen}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#3a3a40"/><stop offset=".5" stop-color="#6b6b74"/><stop offset="1" stop-color="#2a2a2e"/></linearGradient>
+    </defs>
+    <path d="M18 11h21l8 8v32a2.5 2.5 0 0 1-2.5 2.5h-26.5a2.5 2.5 0 0 1-2.5-2.5V13.5A2.5 2.5 0 0 1 18 11z" fill="url(#${page})" stroke="#c6c7cf" stroke-width=".8"/>
+    <path d="M39 11v6.5a1.5 1.5 0 0 0 1.5 1.5H47" fill="#e6e7ec" stroke="#c6c7cf" stroke-width=".8"/>
+    <path d="M21.5 24h15M21.5 29h20M21.5 34h17M21.5 39h12" stroke="#a6a9b6" stroke-width="1.6" stroke-linecap="round"/>
+    <g transform="rotate(40 41 38)">
+      <rect x="38.6" y="22" width="5" height="19" rx="1.6" fill="url(#${pen})"/>
+      <rect x="38.6" y="26" width="5" height="1.4" fill="#d4af37"/>
+      <path d="M38.8 41h4.6l-2.3 6z" fill="#d4af37" stroke="#a8862a" stroke-width=".5"/>
+    </g>`;
+  }, { ring: 'rgba(0,0,0,.10)', sheen: 0.4 }),
+  // Browser: a globe with a lit side.
+  browser: tile(['#46c6ff', '#1660e8'], () => {
+    const globe = uid('bg');
+    return `<defs><radialGradient id="${globe}" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#cfe6ff"/></radialGradient></defs>
+    <circle cx="32" cy="32" r="18" fill="url(#${globe})"/>
+    <g fill="none" stroke="#1d67e6" stroke-width="1.7" stroke-opacity=".9">
+      <circle cx="32" cy="32" r="18"/>
+      <ellipse cx="32" cy="32" rx="7.5" ry="18"/>
+      <path d="M14 32h36M16.4 23h31.2M16.4 41h31.2"/>
+    </g>`;
+  }),
+  // Activity: a live chart on a dark panel.
+  activity: tile(['#2b2f3a', '#090b10'], `
+    <rect x="11" y="15" width="42" height="34" rx="4" fill="#05070b" stroke="#2a3140"/>
+    <path d="M11 26h42M11 37h42M25 15v34M39 15v34" stroke="#1b2230" stroke-width="1"/>
+    <path d="M14 38h7l4-12 6 17 5-13 3 6h9" fill="none" stroke="#3ef07a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M14 38h7l4-12 6 17 5-13 3 6h9" fill="none" stroke="#3ef07a" stroke-opacity=".25" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>`, { ring: 'rgba(255,255,255,.12)', sheen: 0.1 }),
+  // Settings: a machined gear.
+  settings: tile(['#c9cbd2', '#7d808b'], () => {
+    const metal = uid('sm');
+    return `<defs><linearGradient id="${metal}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f4f5f7"/><stop offset="1" stop-color="#9da1ac"/></linearGradient></defs>
+    <path d="${gear(32, 32, 19, 15.5, 12)}" fill="url(#${metal})" stroke="#5d606a" stroke-width=".8" stroke-linejoin="round"/>
+    <circle cx="32" cy="32" r="10.5" fill="#6c707b"/>
+    <circle cx="32" cy="32" r="7.5" fill="url(#${metal})" stroke="#5d606a" stroke-width=".8"/>
+    <circle cx="32" cy="32" r="3" fill="#4a4d56"/>`;
+  }, { ring: 'rgba(255,255,255,.35)', sheen: 0.3 }),
+  about: tile(['#2a2c36', '#0d0e13'], `
+    <path d="M19 24l9 8-9 8" fill="none" stroke="#9ece6a" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="31" y="37" width="14" height="4.6" rx="2" fill="#9ece6a"/>`, { ring: 'rgba(255,255,255,.14)', sheen: 0.12 }),
+  // Mozilla's Firefox logo, as docks show it: the mark itself, no tile.
+  firefox: `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><image href="${firefoxLogo}" x="4" y="4" width="56" height="56"/></svg>`,
+  panel: tile(['#7b8798', '#3b4556'], `
+    <rect x="13" y="15" width="38" height="34" rx="4" fill="#fff" fill-opacity=".96"/>
+    <path d="M13 23h38" stroke="#3b4556" stroke-opacity=".3" stroke-width="1.6"/>
+    <path d="M19 30h18M19 36h24M19 42h12" stroke="#7b8798" stroke-width="2.2" stroke-linecap="round"/>`),
+  preview: tile(['#f58fd0', '#7c3aed'], `
+    <rect x="14" y="16" width="36" height="32" rx="4" fill="#fff" fill-opacity=".96"/>
+    <circle cx="24.5" cy="26.5" r="4" fill="#f59e0b"/>
+    <path d="M16 46l11-11 7 7 5-5 10 9z" fill="#7c3aed" fill-opacity=".85"/>`),
 };
 
 const LETTER_COLORS: [string, string][] = [
