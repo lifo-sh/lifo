@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, afterAll } from 'vitest';
 import nix, { shutdown, nixShell } from '../src/index.js';
-import { makeCtx, makeVfs } from './helpers.js';
+import { FakeTty, makeCtx, makeTtyCtx, makeVfs } from './helpers.js';
 
 afterAll(() => shutdown());
 
@@ -90,6 +90,18 @@ describe('nix (unkernel guest)', () => {
     const ctx = makeCtx(vfs, ['-p', 'jq', 'hello', '--run', 'hello -g "$(jq -r .n data.json)"'], proj);
     expect(await nixShell(ctx)).toBe(0);
     expect(ctx.out).toBe('2222\n');
+  });
+
+  it('on a terminal: nix shell without -c is an interactive shell on a pty', async () => {
+    const tty = new FakeTty();
+    const ctx = makeTtyCtx(vfs, ['shell', 'nixpkgs#hello'], tty, proj);
+    const done = nix(ctx);
+    tty.feed('hello -g "pty $(tty)"\r');
+    tty.feed('exit 4\r');
+    expect(await done).toBe(4);
+    tty.close();
+    expect(ctx.out).toMatch(/pty \/dev\/pts\/\d+\r\n/);
+    expect(ctx.out).toContain('[nix-shell:~/proj]#');
   });
 
   it('path-info and errors', async () => {

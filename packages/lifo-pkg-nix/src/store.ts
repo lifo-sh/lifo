@@ -210,10 +210,20 @@ export class NixStore {
       }
     }
     const url = `${this.substituter}/${info.url}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-    const z = new Uint8Array(await res.arrayBuffer());
-    const nar = await this.unpack(info, z);
+    // One more try for a download that failed or arrived damaged.
+    let z: Uint8Array;
+    let nar: Uint8Array;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+        z = new Uint8Array(await res.arrayBuffer());
+        nar = await this.unpack(info, z);
+        break;
+      } catch (e) {
+        if (attempt >= 2) throw e;
+      }
+    }
     this.stats.downloadedBytes += z.byteLength;
     this.stats.downloadedPaths++;
     if (this.cache.decompressed) await this.cache.put(decompressedKey, nar);

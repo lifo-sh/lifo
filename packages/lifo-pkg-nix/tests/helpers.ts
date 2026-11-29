@@ -25,3 +25,38 @@ export function makeCtx(vfs: VFS, args: string[], opts: { cwd?: string; stdin?: 
   } as Ctx;
   return ctx;
 }
+
+/** stdin as the terminal: feed() lines in, read() them out; close() is end of file. */
+export class FakeTty {
+  private queue: string[] = [];
+  private waiting: ((s: string | null) => void) | null = null;
+  closed = false;
+  feed(s: string) {
+    if (this.waiting) {
+      const w = this.waiting;
+      this.waiting = null;
+      w(s);
+    } else this.queue.push(s);
+  }
+  close() {
+    this.closed = true;
+    this.waiting?.(null);
+  }
+  async read(): Promise<string | null> {
+    if (this.queue.length) return this.queue.shift()!;
+    if (this.closed) return null;
+    return new Promise((r) => (this.waiting = r));
+  }
+  async readAll() {
+    return '';
+  }
+}
+
+/** A context whose stdin and stdout are a terminal. */
+export function makeTtyCtx(vfs: VFS, args: string[], tty: FakeTty, opts: { cwd?: string } = {}): Ctx {
+  const ctx = makeCtx(vfs, args, opts);
+  ctx.stdin = tty;
+  ctx.setRawMode = () => {};
+  (ctx.stdout as { isTTY?: boolean }).isTTY = true;
+  return ctx;
+}
