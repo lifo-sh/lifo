@@ -733,3 +733,46 @@
   border-radius: 22%;
   object-fit: cover;
 }
+
+/* Firefox (apps/firefox): Gecko's iframe fills the window; the status panel covers it until it's up. */
+.lf-firefox-body {
+  position: relative;
+  height: 100%;
+  background: #1c1b22;
+}
+.lf-firefox-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px;
+  text-align: center;
+  background: var(--content-bg);
+  color: var(--text);
+}
+.lf-firefox-status[hidden] {
+  display: none;
+}
+.lf-firefox-status .lf-browser-logo {
+  width: 64px;
+  height: 64px;
+}
+.lf-firefox-status p {
+  margin: 0;
+  max-width: 460px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.lf-firefox-status code {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--input-bg);
+}
+.lf-firefox-status.error .lf-firefox-msg {
+  color: var(--text);
+}

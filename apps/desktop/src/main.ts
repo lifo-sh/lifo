@@ -26,8 +26,11 @@ import { registerBuiltinApps, PINNED } from './apps/index';
 import { newTerminalTab } from './apps/terminal/TerminalApp';
 import type { AppContext, MenuCategory } from './types';
 import { finderDefinition } from './apps/finder/FinderApp';
+import { FirefoxInstance } from './apps/firefox/FirefoxApp';
+import { firefoxSupport } from './apps/firefox/support';
 import { Notifications } from './core/Notifications';
 import { createDesktopAPI, createDesktopCommand, appFromSpec, createPanel, type DesktopAPI, type MenuItemSpec } from './api';
+import { createFirefoxBrowserCommand } from 'lifo-pkg-agent/firefox';
 
 async function boot() {
   const root = document.getElementById('desktop-root')!;
@@ -316,7 +319,7 @@ async function boot() {
     openPath: (path) => ctx.open(path),
     exists: (path) => box.vfs.exists(path),
     home: HOME,
-    webApp: async () => 'browser',
+    webApp: async () => ((await firefoxSupport()).ok ? 'firefox' : 'browser'),
     appFromSpec,
     createPanel: (opts) => createPanel(ctx, opts),
     notify: (opts) => notifications.show(opts),
@@ -336,6 +339,7 @@ async function boot() {
   });
 
   box.registry.register('desktop', createDesktopCommand(() => api));
+  if (!box.registry.has('browser')) box.registry.register('browser', firefoxBrowserCommand(wm, ctx));
 
   // For host pages (same origin) and agents driving the browser: window.lifo.desktop, plus an
   // event once it's there. Not over postMessage: any page that frames the desktop could drive it.
@@ -351,6 +355,43 @@ async function boot() {
 
   registry.launch('finder', ctx, HOME);
   window.dispatchEvent(new CustomEvent('lifo:desktop-ready', { detail: api }));
+}
+
+type BrowserFrameLike = NonNullable<ReturnType<Parameters<typeof createFirefoxBrowserCommand>[0]>>;
+
+/** A frame that only answers `browser help` (before any Firefox window exists). */
+const HELP_ONLY: BrowserFrameLike = {
+  ready: Promise.resolve(),
+  isReady: true,
+  error: null,
+  call: () => Promise.reject(new Error('Firefox is not open')),
+  info: () => Promise.reject(new Error('Firefox is not open')),
+  waitForLoad: () => Promise.reject(new Error('Firefox is not open')),
+  restart: () => Promise.reject(new Error('Firefox is not open')),
+};
+
+/**
+ * `browser` (lifo-pkg-agent's verbs: open, text, state, click, type, …) driving the desktop's
+ * Firefox window, opening one when there's none. When Firefox can't run here it says why.
+ */
+function firefoxBrowserCommand(wm: WindowManager, ctx: AppContext) {
+  let current: BrowserFrameLike | null = null;
+  const inner = createFirefoxBrowserCommand(() => current, {
+    describe: "Firefox (Gecko in WebAssembly), in the desktop's Firefox window",
+    intro: "\x1b[1mbrowser\x1b[0m drives the desktop's Firefox window (and opens it when it isn't).",
+  });
+  const firefox = () => wm.getWindowsByApp('firefox')[0]?.appInstance as FirefoxInstance | undefined;
+  return async (cmd: Parameters<typeof inner>[0]) => {
+    const sub = cmd.args[0] ?? 'help';
+    let inst = firefox();
+    if (!inst && !['help', '--help', '-h'].includes(sub)) {
+      ctx.launch('firefox');
+      inst = firefox();
+    }
+    if (inst) await inst.started;
+    current = inst?.frame ?? (inst?.unavailable ? { ...HELP_ONLY, error: inst.unavailable } : inst ? null : HELP_ONLY);
+    return inner(cmd);
+  };
 }
 
 boot().catch((e) => {

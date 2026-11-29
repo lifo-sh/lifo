@@ -47,6 +47,12 @@ export const APP_ICONS = {
   about: tile(['#1a1b26', '#0b0c14'], `
     <path d="M18 24l9 8-9 8" fill="none" stroke="#9ece6a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
     <rect x="31" y="37" width="15" height="5" rx="2" fill="#9ece6a"/>`),
+  // Lifo's own drawing for the Firefox app (a globe wrapped in a flame), not Mozilla's logo.
+  firefox: tile(['#ffb02e', '#e8336d'], `
+    <circle cx="31" cy="35" r="13" fill="#3b1f7a"/>
+    <ellipse cx="31" cy="35" rx="5.5" ry="13" fill="none" stroke="#a78bfa" stroke-width="1.6"/>
+    <path d="M18.5 35h25M20.5 28h21M20.5 42h21" stroke="#a78bfa" stroke-width="1.6"/>
+    <path d="M13 33c0-11 8.5-20 19.5-20 5.5 0 10.5 2.2 14 6-4-.6-7.4.3-9.4 2.6 6.4 1.8 11 7.7 11 14.4 0 9-7.6 16-17 16-5 0-9.5-2.1-12.6-5.5 3 1.3 6.6 1.5 10 .3" fill="none" stroke="#fff3c4" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>`),
   panel: tile(['#64748b', '#334155'], `
     <rect x="14" y="16" width="36" height="32" rx="4" fill="#fff" fill-opacity=".95"/>
     <path d="M14 24h36" stroke="#334155" stroke-opacity=".35" stroke-width="2"/>
