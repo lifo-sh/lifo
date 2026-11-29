@@ -118,6 +118,9 @@ importers:
       lifo-pkg-nano:
         specifier: workspace:*
         version: link:../../packages/lifo-pkg-nano
+      lifo-pkg-nix:
+        specifier: workspace:*
+        version: link:../../packages/lifo-pkg-nix
       lifo-pkg-python:
         specifier: workspace:*
         version: link:../../packages/lifo-pkg-python

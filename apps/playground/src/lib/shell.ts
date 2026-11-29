@@ -148,6 +148,10 @@ export async function bootShell(
   for (const name of ['pip', 'pip3']) {
     registry.register(name, async (ctx) => (await import('lifo-pkg-python')).pip(ctx));
   }
+  // Nix (lifo-pkg-nix): real nixpkgs binaries in a Linux guest on WebAssembly. Loaded the first
+  // time someone types `nix`; the kernel (about 12 MB) and the packages download only then.
+  registry.register('nix', async (ctx) => (await import('lifo-pkg-nix')).default(ctx));
+  registry.register('nix-shell', async (ctx) => (await import('lifo-pkg-nix')).nixShell(ctx));
   if (opts.pkgs?.includes('ffmpeg')) registry.register('ffmpeg', ffmpegCommand);
   if (opts.pkgs?.includes('orchd')) registry.register('orchd', orchdCommand);
   if (opts.pkgs?.includes('agent')) registerAgentCommands(registry);
