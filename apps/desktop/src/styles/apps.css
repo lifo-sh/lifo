@@ -399,7 +399,7 @@
 }
 .lf-table.servers .lf-table-head,
 .lf-table.servers .lf-table-row {
-  grid-template-columns: 80px 1fr auto;
+  grid-template-columns: 80px 1fr;
 }
 .lf-table-head {
   height: 26px;
@@ -1193,14 +1193,58 @@
   text-overflow: ellipsis;
 }
 
-/* Activity Monitor: Apps and their windows */
+/* Activity Monitor: the toolbar (title, Stop and Inspect, views, search) and selectable rows */
+.lf-act-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-right: 10px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.lf-act-titles b {
+  font-size: 13px;
+  font-weight: 650;
+}
+.lf-act-titles small {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.lf-act-buttons {
+  gap: 2px;
+}
+.lf-act-tb {
+  width: 32px;
+  height: 28px;
+}
+.lf-act-tb .lf-glyph {
+  width: 18px;
+  height: 18px;
+}
 .lf-table.apps .lf-table-head,
 .lf-table.apps .lf-table-row {
-  grid-template-columns: minmax(180px, 1fr) 56px 80px 84px auto;
+  grid-template-columns: minmax(180px, 1fr) 72px 96px 96px;
+}
+.lf-table-rows:focus {
+  outline: none;
+}
+.lf-table-row {
+  cursor: default;
+  user-select: none;
+}
+/* A selection in a list that doesn't have the keyboard is grey, as on a Mac. */
+.lf-table-rows:not(:focus) .lf-table-row.selected {
+  background: var(--selection-inactive);
+  color: inherit;
 }
 .lf-table-row.app-row {
   margin-top: 4px;
-  font-weight: 600;
+}
+.lf-table-row.app-row > span:not(:first-child) {
+  color: var(--text-2);
+}
+.lf-table-row.app-row.selected > span:not(:first-child) {
+  color: inherit;
 }
 .lf-table-row.win-row > span:first-child {
   padding-left: 30px;
@@ -1220,18 +1264,6 @@
   width: 100%;
   height: 100%;
   display: block;
-}
-.lf-act-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  display: block;
-}
-.lf-act-actions {
-  display: flex;
-  gap: 4px;
-  justify-content: flex-end;
-  padding: 2px 0;
 }
 .lf-examples-startup {
   display: inline-flex;
