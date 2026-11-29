@@ -6,8 +6,9 @@
 // engine (memory, threads) and they'd share one profile, so opening it again with a URL
 // navigates the open window. The `browser` command drives it (see main.ts).
 
-import { mountFirefox, type FirefoxFrame, type FirefoxStatus } from 'lifo-pkg-agent/firefox';
-import type { AppDefinition, AppContext, AppInstance, MenuCategory } from '../../types';
+import { createFirefoxBrowserCommand, mountFirefox, type FirefoxFrame, type FirefoxStatus } from 'lifo-pkg-agent/firefox';
+import type { Command } from '@lifo-sh/core';
+import type { AppContext, AppInstance, MenuCategory } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
 import { APP_ICONS } from '../../icons';
 import { h } from '../../core/ui';
@@ -175,12 +176,50 @@ export class FirefoxInstance implements AppInstance {
   }
 }
 
-export const firefoxDefinition: AppDefinition = {
-  id: 'firefox',
-  name: 'Firefox',
-  icon: APP_ICONS.firefox,
-  singleton: true,
-  size: { width: 1024, height: 680 },
-  minSize: { width: 480, height: 320 },
-  createInstance: (ctx, arg) => new FirefoxInstance(ctx, arg),
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  return new FirefoxInstance(ctx, arg);
+}
+
+type BrowserFrameLike = NonNullable<ReturnType<Parameters<typeof createFirefoxBrowserCommand>[0]>>;
+
+/** A frame that only answers `browser help` (before any Firefox window exists). */
+const HELP_ONLY: BrowserFrameLike = {
+  ready: Promise.resolve(),
+  isReady: true,
+  error: null,
+  call: () => Promise.reject(new Error('Firefox is not open')),
+  info: () => Promise.reject(new Error('Firefox is not open')),
+  waitForLoad: () => Promise.reject(new Error('Firefox is not open')),
+  restart: () => Promise.reject(new Error('Firefox is not open')),
 };
+
+/**
+ * `browser` (lifo-pkg-agent's verbs: open, text, state, click, type, …) driving the desktop's
+ * Firefox window, opening one when there's none. When Firefox can't run here it says why.
+ */
+function firefoxBrowserCommand(ctx: AppContext) {
+  const wm = ctx.windowManager;
+  let current: BrowserFrameLike | null = null;
+  const inner = createFirefoxBrowserCommand(() => current, {
+    describe: "Firefox (Gecko in WebAssembly), in the desktop's Firefox window",
+    intro: "\x1b[1mbrowser\x1b[0m drives the desktop's Firefox window (and opens it when it isn't).",
+  });
+  const firefox = () => wm.getWindowsByApp('firefox')[0]?.appInstance as FirefoxInstance | undefined;
+  return async (cmd: Parameters<typeof inner>[0]) => {
+    const sub = cmd.args[0] ?? 'help';
+    let inst = firefox();
+    if (!inst && !['help', '--help', '-h'].includes(sub)) {
+      ctx.launch('firefox');
+      inst = firefox();
+    }
+    if (inst) await inst.started;
+    current = inst?.frame ?? (inst?.unavailable ? { ...HELP_ONLY, error: inst.unavailable } : inst ? null : HELP_ONLY);
+    return inner(cmd);
+  };
+}
+
+/** Its package's lifo.commands: `browser`, driving this app's window. */
+export function commands(ctx: AppContext): Record<string, Command> {
+  return { browser: firefoxBrowserCommand(ctx) as Command };
+}

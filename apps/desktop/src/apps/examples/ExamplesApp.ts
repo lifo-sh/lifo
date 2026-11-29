@@ -3,7 +3,7 @@
 // when its server is up (src/examples/runner.ts, the same path as `desktop examples open`).
 // Cards follow each run live through the example:change event.
 
-import type { AppDefinition, AppContext, AppInstance, MenuCategory } from '../../types';
+import type { AppContext, AppInstance, MenuCategory } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
 import type { ExampleInfo } from '../../api/types';
 import { APP_ICONS, GLYPHS } from '../../icons';
@@ -210,19 +210,9 @@ class ExamplesInstance implements AppInstance {
   }
 }
 
-export const examplesDefinition: AppDefinition = {
-  id: 'examples',
-  name: 'Examples',
-  icon: APP_ICONS.examples,
-  chrome: 'unified',
-  singleton: true,
-  // The welcome: shown when the desktop starts until it's turned off (its checkbox, or Settings).
-  launchAtStartup: true,
-  size: { width: 900, height: 620 },
-  minSize: { width: 460, height: 320 },
-  createInstance: (ctx, arg) => {
-    const inst = new ExamplesInstance(ctx);
-    if (arg) setTimeout(() => inst.openArg(arg), 0);
-    return inst;
-  },
-};
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  const inst = new ExamplesInstance(ctx);
+  if (arg) setTimeout(() => inst.openArg(arg), 0);
+  return inst;
+}

@@ -4,9 +4,8 @@
 
 import { Terminal } from '@lifo-sh/ui';
 import type { ITerminal, Shell } from '@lifo-sh/core';
-import type { AppDefinition, AppContext, AppInstance, MenuCategory } from '../../types';
+import type { AppContext, AppInstance, MenuCategory } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
-import { APP_ICONS } from '../../icons';
 import { h } from '../../core/ui';
 import { HOME, dirname } from '../../core/box';
 
@@ -227,11 +226,7 @@ export function runInTerminal(inst: AppInstance | null, command: string, env?: R
   return true;
 }
 
-export const terminalDefinition: AppDefinition = {
-  id: 'terminal',
-  name: 'Terminal',
-  icon: APP_ICONS.terminal,
-  size: { width: 720, height: 440 },
-  minSize: { width: 360, height: 200 },
-  createInstance: (ctx, arg) => new TerminalInstance(ctx, arg),
-};
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  return new TerminalInstance(ctx, arg);
+}

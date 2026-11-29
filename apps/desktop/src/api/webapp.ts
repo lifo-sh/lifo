@@ -95,12 +95,24 @@ class ContentInstance implements AppInstance {
   }
 }
 
+/** An app package's short form: its entry exports mount(el, win, ctx) (apps/manifest.ts). */
+export function contentInstance(
+  appId: string,
+  title: string,
+  mount: (container: HTMLElement, win: AppWindow, ctx: AppContext) => void | (() => void),
+  ctx: AppContext,
+  arg?: string,
+): AppInstance {
+  return new ContentInstance(appId, { mount: (el, win) => mount(el, win, ctx) }, title, ctx, arg);
+}
+
 /** The AppDefinition behind apps.register(spec). */
 export function appFromSpec(spec: AppSpec): AppDefinition {
   const content: WindowContent = { url: spec.url, html: spec.html, mount: spec.mount };
   return {
     id: spec.id,
     name: spec.name,
+    source: 'session',
     icon: iconFrom(spec.icon, spec.name),
     extensions: spec.extensions?.map((e) => (e.startsWith('.') ? e : `.${e}`).toLowerCase()),
     size: spec.size,

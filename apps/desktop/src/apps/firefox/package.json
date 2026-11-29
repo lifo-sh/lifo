@@ -1,0 +1,25 @@
+{
+  "name": "@lifo-sh/desktop-app-firefox",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A real Firefox (Gecko in WebAssembly) for the web.",
+  "type": "module",
+  "lifo": {
+    "app": {
+      "id": "firefox",
+      "name": "Firefox",
+      "icon": "icon.webp",
+      "entry": "FirefoxApp.ts",
+      "window": {
+        "width": 1024,
+        "height": 680,
+        "minWidth": 480,
+        "minHeight": 320,
+        "singleton": true
+      }
+    },
+    "commands": {
+      "browser": "FirefoxApp.ts"
+    }
+  }
+}

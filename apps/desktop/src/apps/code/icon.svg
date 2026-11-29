@@ -1,0 +1,31 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="code-1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b6cff"/><stop offset="0.6" stop-color="#3844d6"/><stop offset="1" stop-color="#232aa0"/></linearGradient>
+    <linearGradient id="code-2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.2"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="code-3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.45"/><stop offset=".25" stop-color="#fff" stop-opacity="0"/><stop offset=".8" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.25"/></linearGradient>
+    <filter id="code-4" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy=".5" stdDeviation=".45" flood-color="#000" flood-opacity=".28"/>
+      <feDropShadow dx="0" dy="1.6" stdDeviation="1.6" flood-color="#000" flood-opacity=".22"/>
+    </filter>
+    <clipPath id="code-5"><path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z"/></clipPath>
+  </defs>
+  <path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z" fill="url(#code-1)" filter="url(#code-4)"/>
+  <g clip-path="url(#code-5)"><defs>
+    <linearGradient id="code-6" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#20223a"/><stop offset="1" stop-color="#121324"/></linearGradient>
+    <linearGradient id="code-7" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34375a"/><stop offset="1" stop-color="#2a2c48"/></linearGradient>
+    <filter id="code-8" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="1.4" stdDeviation="1.5" flood-color="#000" flood-opacity="0.4"/></filter>
+  </defs>
+  <g filter="url(#code-8)">
+    <rect x="12" y="15" width="40" height="33" rx="4.2" fill="url(#code-6)"/>
+    <path d="M12 19.2a4.2 4.2 0 0 1 4.2-4.2h31.6a4.2 4.2 0 0 1 4.2 4.2v2.3H12z" fill="url(#code-7)"/>
+    <circle cx="16.4" cy="18.3" r="1.05" fill="#ff5f57"/><circle cx="19.8" cy="18.3" r="1.05" fill="#febc2e"/><circle cx="23.2" cy="18.3" r="1.05" fill="#28c840"/>
+  </g>
+  <g stroke-linecap="round" stroke-width="2.1">
+    <path d="M17 27h7" stroke="#c792ea"/><path d="M26.5 27h9" stroke="#82aaff"/>
+    <path d="M20 31.5h6" stroke="#89ddff"/><path d="M28.5 31.5h12" stroke="#c3e88d"/>
+    <path d="M20 36h10" stroke="#ffcb6b"/><path d="M32.5 36h5" stroke="#f78c6c"/>
+    <path d="M17 40.5h4" stroke="#c792ea"/><path d="M23.5 40.5h8" stroke="#82aaff" stroke-opacity=".7"/>
+  </g>
+  <rect x="44.6" y="34.8" width="1.6" height="7" rx=".6" fill="#fff"/><path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z" fill="url(#code-2)"/></g>
+  <path d="M21.064 5.85H42.936C53.106 5.85 57.4 10.143999999999998 57.4 20.314V42.186C57.4 52.356 53.106 56.65 42.936 56.65H21.064C10.893999999999998 56.65 6.6 52.356 6.6 42.186V20.314C6.6 10.143999999999998 10.893999999999998 5.85 21.064 5.85Z" fill="none" stroke="url(#code-3)" stroke-width=".7"/>
+</svg>

@@ -1,0 +1,29 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="terminal-1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f2f3f6"/><stop offset="1" stop-color="#b9bdc7"/></linearGradient>
+    <linearGradient id="terminal-2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="terminal-3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="1"/><stop offset=".25" stop-color="#fff" stop-opacity="0"/><stop offset=".8" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.2"/></linearGradient>
+    <filter id="terminal-4" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy=".5" stdDeviation=".45" flood-color="#000" flood-opacity=".28"/>
+      <feDropShadow dx="0" dy="1.6" stdDeviation="1.6" flood-color="#000" flood-opacity=".22"/>
+    </filter>
+    <clipPath id="terminal-5"><path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z"/></clipPath>
+  </defs>
+  <path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z" fill="url(#terminal-1)" filter="url(#terminal-4)"/>
+  <g clip-path="url(#terminal-5)"><defs>
+    <linearGradient id="terminal-6" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2d36"/><stop offset="1" stop-color="#0b0c10"/></linearGradient>
+    <linearGradient id="terminal-7" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="terminal-8" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity=".7"/></linearGradient>
+    <filter id="terminal-9" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="1"/></filter>
+  </defs>
+  <rect x="11.2" y="11.6" width="41.6" height="39.2" rx="5.2" fill="url(#terminal-6)"/>
+  <rect x="11.2" y="11.6" width="41.6" height="39.2" rx="5.2" fill="none" stroke="url(#terminal-8)" stroke-width=".8"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 24.5l6.2 5-6.2 5" stroke="#9fffb6" stroke-opacity=".55" stroke-width="3.4" filter="url(#terminal-9)"/>
+    <path d="M18 24.5l6.2 5-6.2 5" stroke="#f4fff6" stroke-width="2.6"/>
+  </g>
+  <rect x="27.5" y="32.2" width="9" height="2.8" rx="1" fill="#57f08a" filter="url(#terminal-9)" opacity=".7"/>
+  <rect x="27.5" y="32.2" width="9" height="2.8" rx="1" fill="#6dff9c"/>
+  <path d="M11.2 16.8a5.2 5.2 0 0 1 5.2-5.2h31.2a5.2 5.2 0 0 1 5.2 5.2V30C40 34 24 30 11.2 38z" fill="url(#terminal-7)"/><path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z" fill="url(#terminal-2)"/></g>
+  <path d="M21.064 5.85H42.936C53.106 5.85 57.4 10.143999999999998 57.4 20.314V42.186C57.4 52.356 53.106 56.65 42.936 56.65H21.064C10.893999999999998 56.65 6.6 52.356 6.6 42.186V20.314C6.6 10.143999999999998 10.893999999999998 5.85 21.064 5.85Z" fill="none" stroke="url(#terminal-3)" stroke-width=".7"/>
+</svg>

@@ -2,9 +2,9 @@
 // from the desktop's window events), the box's processes (with Quit), servers listening on ports,
 // and memory and disk use. Refreshes every second while open.
 
-import type { AppDefinition, AppContext, AppInstance, MenuCategory } from '../../types';
+import type { AppContext, AppInstance, MenuCategory } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
-import { APP_ICONS, GLYPHS } from '../../icons';
+import { GLYPHS } from '../../icons';
 import { h, svg, confirmDialog } from '../../core/ui';
 import type { WindowInfo } from '../../api/types';
 import { formatBytes, formatDuration } from '../../core/box';
@@ -256,17 +256,9 @@ class ActivityInstance implements AppInstance {
   }
 }
 
-export const activityDefinition: AppDefinition = {
-  id: 'activity',
-  name: 'Activity Monitor',
-  icon: APP_ICONS.activity,
-  chrome: 'unified',
-  singleton: true,
-  size: { width: 720, height: 440 },
-  minSize: { width: 480, height: 260 },
-  createInstance: (ctx, arg) => {
-    const inst = new ActivityInstance(ctx);
-    if (arg === 'apps' || arg === 'processes' || arg === 'servers' || arg === 'memory') inst.openArg(arg);
-    return inst;
-  },
-};
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  const inst = new ActivityInstance(ctx);
+  if (arg === 'apps' || arg === 'processes' || arg === 'servers' || arg === 'memory') inst.openArg(arg);
+  return inst;
+}

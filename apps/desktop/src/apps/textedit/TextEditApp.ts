@@ -3,9 +3,8 @@
 // asks to save. If the file changes on disk (say, from a Terminal) and you haven't edited it,
 // the new contents load by themselves.
 
-import type { AppDefinition, AppContext, AppInstance, MenuCategory } from '../../types';
+import type { AppContext, AppInstance, MenuCategory } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
-import { APP_ICONS } from '../../icons';
 import { h, promptDialog, choiceDialog } from '../../core/ui';
 import { HOME, basename, dirname } from '../../core/box';
 
@@ -176,12 +175,7 @@ class TextEditInstance implements AppInstance {
   }
 }
 
-export const textEditDefinition: AppDefinition = {
-  id: 'textedit',
-  name: 'TextEdit',
-  icon: APP_ICONS.textedit,
-  extensions: ['.txt', '.md', '.json', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.css', '.html', '.py', '.sh', '.yml', '.yaml', '.toml', '.env', '.csv', '.xml', '.svg', '.liforc', '.bashrc'],
-  size: { width: 680, height: 480 },
-  minSize: { width: 320, height: 200 },
-  createInstance: (ctx, arg) => new TextEditInstance(ctx, arg ?? null),
-};
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  return new TextEditInstance(ctx, arg ?? null);
+}

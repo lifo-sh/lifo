@@ -1,8 +1,8 @@
 // About This Box: the Lifo menu's first item. Live uptime, processes, servers, files.
 
-import type { AppDefinition, AppContext, AppInstance } from '../../types';
+import type { AppContext, AppInstance } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
-import { APP_ICONS, LIFO_MARK } from '../../icons';
+import { LIFO_MARK } from '../../icons';
 import { h } from '../../core/ui';
 import { formatBytes, formatDuration } from '../../core/box';
 
@@ -58,13 +58,8 @@ class AboutInstance implements AppInstance {
   }
 }
 
-export const aboutDefinition: AppDefinition = {
-  id: 'about',
-  name: 'About This Box',
-  icon: APP_ICONS.about,
-  singleton: true,
-  hidden: true,
-  size: { width: 340, height: 400 },
-  minSize: { width: 300, height: 360 },
-  createInstance: (ctx) => new AboutInstance(ctx),
-};
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  void arg;
+  return new AboutInstance(ctx);
+}

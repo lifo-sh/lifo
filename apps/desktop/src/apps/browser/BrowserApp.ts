@@ -2,7 +2,7 @@
 // worker, plus HTML files from Finder. The start page lists listening ports and can start a
 // sample server. Public sites usually refuse to be framed, so it's for the box's own servers.
 
-import type { AppDefinition, AppContext, AppInstance, MenuCategory } from '../../types';
+import type { AppContext, AppInstance, MenuCategory } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
 import { APP_ICONS, GLYPHS } from '../../icons';
 import { h, svg } from '../../core/ui';
@@ -232,13 +232,7 @@ class BrowserInstance implements AppInstance {
   }
 }
 
-export const browserDefinition: AppDefinition = {
-  id: 'browser',
-  name: 'Browser',
-  icon: APP_ICONS.browser,
-  chrome: 'unified',
-  extensions: ['.html', '.htm'],
-  size: { width: 900, height: 600 },
-  minSize: { width: 420, height: 300 },
-  createInstance: (ctx, arg) => new BrowserInstance(ctx, arg),
-};
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  return new BrowserInstance(ctx, arg);
+}

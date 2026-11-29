@@ -2,7 +2,7 @@
 // in the folder, drag and drop to move files (or onto the Dock's Trash), right-click menus, and
 // the Trash with Put Back. It updates live as files change, from any app or Terminal.
 
-import type { AppDefinition, AppContext, AppInstance, MenuCategory } from '../../types';
+import type { AppContext, AppInstance, MenuCategory } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
 import { APP_ICONS, FOLDER_ICON, DISK_ICON, GLYPHS, fileIcon, trashIcon } from '../../icons';
 import { h, svg, showContextMenu, promptDialog, type MenuEntry } from '../../core/ui';
@@ -478,13 +478,7 @@ class FinderInstance implements AppInstance {
   }
 }
 
-export const finderDefinition: AppDefinition = {
-  id: 'finder',
-  name: 'Finder',
-  icon: APP_ICONS.finder,
-  chrome: 'unified',
-  size: { width: 860, height: 520 },
-  minSize: { width: 480, height: 280 },
-  launchAtStartup: true,
-  createInstance: (ctx, arg) => new FinderInstance(ctx, arg),
-};
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  return new FinderInstance(ctx, arg);
+}

@@ -6,6 +6,7 @@ import type { Settings } from './core/settings';
 import type { DesktopWindow } from './core/Window';
 import type { FileOps } from './core/files';
 import type { DesktopAPI } from './api/types';
+import type { AppManifest, AppSource } from './apps/manifest';
 
 // ─── App Context ───
 
@@ -51,6 +52,14 @@ export interface AppDefinition {
    * System Settings > Login Items; their choice is remembered and wins over this.
    */
   launchAtStartup?: boolean;
+  /** URL schemes it opens: `desktop open clock://…` launches it with the URL. */
+  schemes?: string[];
+  /** Its package's manifest (package.json lifo.app), for apps that come from a package. */
+  manifest?: AppManifest;
+  /** Bundled with the desktop, installed into the box, or added for this session. */
+  source?: AppSource;
+  /** The package's folder in the box, for installed apps. */
+  packageDir?: string;
   createInstance(ctx: AppContext, arg?: string): AppInstance;
 }
 

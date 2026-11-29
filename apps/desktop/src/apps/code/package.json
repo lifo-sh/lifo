@@ -1,0 +1,48 @@
+{
+  "name": "@lifo-sh/desktop-app-code",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A simple code editor: a project tree and files in tabs, with syntax colouring.",
+  "type": "module",
+  "lifo": {
+    "app": {
+      "id": "code",
+      "name": "Code",
+      "icon": "icon.svg",
+      "entry": "CodeApp.ts",
+      "window": {
+        "width": 960,
+        "height": 620,
+        "minWidth": 480,
+        "minHeight": 280,
+        "chrome": "unified",
+        "singleton": true
+      },
+      "opens": {
+        "extensions": [
+          ".js",
+          ".jsx",
+          ".ts",
+          ".tsx",
+          ".mjs",
+          ".cjs",
+          ".mts",
+          ".json",
+          ".css",
+          ".scss",
+          ".html",
+          ".vue",
+          ".svelte",
+          ".py",
+          ".sh",
+          ".yml",
+          ".yaml",
+          ".toml",
+          ".sql",
+          ".xml",
+          ".env"
+        ]
+      }
+    }
+  }
+}

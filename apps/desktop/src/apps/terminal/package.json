@@ -1,0 +1,21 @@
+{
+  "name": "@lifo-sh/desktop-app-terminal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shells on the box, in tabs.",
+  "type": "module",
+  "lifo": {
+    "app": {
+      "id": "terminal",
+      "name": "Terminal",
+      "icon": "icon.svg",
+      "entry": "TerminalApp.ts",
+      "window": {
+        "width": 720,
+        "height": 440,
+        "minWidth": 360,
+        "minHeight": 200
+      }
+    }
+  }
+}
