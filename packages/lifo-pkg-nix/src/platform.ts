@@ -3,6 +3,14 @@
  * bundler trying to resolve them.
  */
 
+import type { CommandContext } from '@lifo-sh/core';
+
+/** True when stdin is the terminal itself (not a pipe, a file or captured input). */
+export function isTty(ctx: CommandContext): boolean {
+  const s = ctx.stdin as unknown as { feed?: unknown; closed?: boolean } | undefined;
+  return !!ctx.setRawMode && !!s && typeof s.feed === 'function' && s.closed === false;
+}
+
 export function isNode(): boolean {
   const p = (globalThis as { process?: { versions?: { node?: string } } }).process;
   return typeof (globalThis as { window?: unknown }).window === 'undefined' && !!p?.versions?.node;

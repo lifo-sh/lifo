@@ -131,7 +131,8 @@ export default async function nix(ctx: CommandContext): Promise<number> {
     return sub ? 0 : 1;
   }
   try {
-    const native = sub === '--version' ? null : await detectNative(ctx.env);
+    // On a host with its own Nix everything goes to it, --version included (it says which Nix runs).
+    const native = await detectNative(ctx.env);
     if (native) return await runNative(ctx, native, [...ctx.args]);
     switch (sub) {
       case '--version':
