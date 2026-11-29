@@ -67,6 +67,7 @@ import { createSwcCore } from '../../node-compat/swc.js';
 import { createEsbuild } from '../../node-compat/esbuild.js';
 import * as nodeTimers from '../../node-compat/timers.js';
 import { createActivityTracker, pendingWasm, trackWebAssembly } from '../../node-compat/activity.js';
+import { deferLargeSyncWasm } from '../../node-compat/wasm-main-thread.js';
 
 /**
  * Native-backed stand-in for the `fetch-nodeshim` package. minifetch ships its
@@ -534,6 +535,24 @@ function unmaskStringLiterals(src: string, literals: string[]): string {
 }
 
 /**
+ * The box's import(): rewritten calls go to __lifoRequire, defined at the top of the module.
+ * - Node's dynamic import() of a CJS module exposes module.exports as the namespace `.default`,
+ *   so add that interop (e.g. @expo/metro-config does `(await import('browserslist')).default(...)`;
+ *   browserslist is `module.exports = fn`, so without a `.default` it throws "browserslist.default
+ *   is not a function"). Non-enumerable and only when absent, so it's invisible to spreads and
+ *   leaves ESM modules untouched.
+ * - When loading the module started a large WebAssembly instance that a page's main thread may
+ *   only make asynchronously (wasm-main-thread.ts), the result waits for it, so the module is
+ *   ready as it would be in Node (Next.js's `await import('@next/swc-wasm-nodejs/wasm.js')`).
+ */
+const LIFO_REQUIRE_PRELUDE =
+	'var __lifoRequire = function (id) { ' +
+	'var w = globalThis[Symbol.for("lifo.wasm.deferred")], s = w ? w.seq() : 0; ' +
+	'var m = require(id); ' +
+	'if (m != null && !m.__esModule && (typeof m === "object" || typeof m === "function") && !("default" in m)) { try { Object.defineProperty(m, "default", { value: m, configurable: true }); } catch (e) {} } ' +
+	'var p = w && w.after(s); return p ? p.then(function () { return m; }) : m; };\n';
+
+/**
  * Rewrite dynamic import() calls to __lifoRequire on ALREADY string/comment-masked
  * source. The browser's native import() cannot resolve bare Node specifiers like
  * 'fs/promises' (e.g. pglite's CJS bundle does `await import('fs/promises')`), so
@@ -606,13 +625,7 @@ function rewriteDynamicImports(source: string): string {
 	// Stable require alias captured at wrapper scope before any module-level
 	// `var require` shadow can hoist over it.
 	if (result.includes('__lifoRequire(')) {
-		// Node's dynamic import() of a CJS module exposes module.exports as the
-		// namespace `.default`. Our import() maps to require(), so add that interop
-		// (e.g. @expo/metro-config does `(await import('browserslist')).default(...)`
-		// — browserslist is `module.exports = fn`, so without a `.default` it throws
-		// "browserslist.default is not a function"). Non-enumerable + only when
-		// absent, so it's invisible to spreads and leaves ESM modules untouched.
-		result = 'var __lifoRequire = function (id) { var m = require(id); if (m != null && !m.__esModule && (typeof m === "object" || typeof m === "function") && !("default" in m)) { try { Object.defineProperty(m, "default", { value: m, configurable: true }); } catch (e) {} } return m; };\n' + result;
+		result = LIFO_REQUIRE_PRELUDE + result;
 	}
 	return result;
 }
@@ -899,13 +912,7 @@ export function transformEsmToCjs(source: string): string {
 	// Stable require alias for the dynamic-import transforms above — captured
 	// at wrapper scope before any module-level `var require` shadow can hoist.
 	if (result.includes('__lifoRequire(')) {
-		// Node's dynamic import() of a CJS module exposes module.exports as the
-		// namespace `.default`. Our import() maps to require(), so add that interop
-		// (e.g. @expo/metro-config does `(await import('browserslist')).default(...)`
-		// — browserslist is `module.exports = fn`, so without a `.default` it throws
-		// "browserslist.default is not a function"). Non-enumerable + only when
-		// absent, so it's invisible to spreads and leaves ESM modules untouched.
-		result = 'var __lifoRequire = function (id) { var m = require(id); if (m != null && !m.__esModule && (typeof m === "object" || typeof m === "function") && !("default" in m)) { try { Object.defineProperty(m, "default", { value: m, configurable: true }); } catch (e) {} } return m; };\n' + result;
+		result = LIFO_REQUIRE_PRELUDE + result;
 	}
 
 	return result;
@@ -1077,6 +1084,7 @@ function createNodeImpl(kernelOrPortRegistry?: Kernel | Map<number, VirtualReque
 		nodeCtx.activity = activity;
 		nodeCtx.timers = runTimers;
 		trackWebAssembly();
+		deferLargeSyncWasm();
 		const timerGlobals = {
 			setTimeout: runTimers.setTimeout,
 			setInterval: runTimers.setInterval,
@@ -1891,6 +1899,9 @@ function createNodeImpl(kernelOrPortRegistry?: Kernel | Map<number, VirtualReque
 		const isEsm = shouldTreatAsEsm(cleanMainSource, filename, ctx.vfs);
 		if (isEsm) {
 			cleanMainSource = transformEsmToCjs(cleanMainSource);
+		} else {
+			// A CommonJS entry may use dynamic import() too, as required modules do (below).
+			cleanMainSource = rewriteDynamicImports(cleanMainSource);
 		}
 
 		// Use async IIFE for ESM (supports top-level await)
