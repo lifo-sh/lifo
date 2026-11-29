@@ -111,6 +111,9 @@ export const APP_ICONS = {
     <rect x="31" y="37" width="14" height="4.6" rx="2" fill="#9ece6a"/>`, { ring: 'rgba(255,255,255,.14)', sheen: 0.12 }),
   // Mozilla's Firefox logo, as docks show it: the mark itself, no tile.
   firefox: `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><image href="${firefoxLogo}" x="4" y="4" width="56" height="56"/></svg>`,
+  examples: tile(['#ffb347', '#ff5e62'], `
+    <rect x="14" y="16" width="16" height="14" rx="3" fill="#fff"/><rect x="34" y="16" width="16" height="14" rx="3" fill="#fff" fill-opacity=".85"/>
+    <rect x="14" y="34" width="16" height="14" rx="3" fill="#fff" fill-opacity=".85"/><rect x="34" y="34" width="16" height="14" rx="3" fill="#fff"/>`),
   panel: tile(['#7b8798', '#3b4556'], `
     <rect x="13" y="15" width="38" height="34" rx="4" fill="#fff" fill-opacity=".96"/>
     <path d="M13 23h38" stroke="#3b4556" stroke-opacity=".3" stroke-width="1.6"/>
