@@ -47,9 +47,9 @@ export default defineConfig({
 		include: ['src'],
 	}, null, 2);
 
-	// Standard Supabase config lives in .env — the only Lifo-specific bit is the
-	// URL path (/_sw/54321), which the service worker routes to the in-VM server.
-	files[`${root}/.env`] = `VITE_SUPABASE_URL=/_sw/54321\nVITE_SUPABASE_ANON_KEY=${TINBASE_ANON_KEY}\n`;
+	// Standard Supabase config in .env, the URL `supabase start` prints: localhost ports are
+	// the box's own servers, in the preview as in Firefox in the box.
+	files[`${root}/.env`] = `VITE_SUPABASE_URL=http://127.0.0.1:54321\nVITE_SUPABASE_ANON_KEY=${TINBASE_ANON_KEY}\n`;
 
 	files[`${root}/index.html`] = `<!DOCTYPE html>
 <html lang="en">
@@ -78,10 +78,8 @@ export default defineConfig({
 	files[`${root}/src/supabase.ts`] = `import { createClient } from '@supabase/supabase-js'
 
 // Standard supabase-js against the tinbase server running in the Lifo VM.
-// The URL + anon key come from .env, exactly like a real Supabase project;
-// the URL is resolved to an absolute one so the service worker can route it.
-const url = new URL(import.meta.env.VITE_SUPABASE_URL, location.origin).href
-export const supabase = createClient(url, import.meta.env.VITE_SUPABASE_ANON_KEY, {
+// The URL + anon key come from .env, exactly like a real Supabase project.
+export const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 })
 `;
@@ -234,10 +232,10 @@ Edit the SQL and restart the backend to re-apply.
 
 The app
 -------
-src/supabase.ts creates the supabase-js client from .env — exactly like a real
-Supabase project. The only Lifo-specific bit is the URL:
-  VITE_SUPABASE_URL=/_sw/54321
-which the service worker routes to the in-VM backend.
+src/supabase.ts creates the supabase-js client from .env, exactly like a real
+Supabase project:
+  VITE_SUPABASE_URL=http://127.0.0.1:54321
+A localhost port is a server in this box, in the preview and in Firefox alike.
 `;
 
 	return files;
