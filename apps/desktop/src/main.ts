@@ -22,7 +22,7 @@ import { Settings, WALLPAPERS } from './core/settings';
 import { installShortcuts } from './core/shortcuts';
 import { h, download, pickFile, confirmDialog, infoDialog, type MenuEntry } from './core/ui';
 import { LIFO_MARK } from './icons';
-import { registerBuiltinApps, registerBundledCommands, PINNED, BUNDLED_APPS } from './apps/index';
+import { PINNED, BUNDLED_APPS, SYSTEM_ORDER, SYSTEM_VERSION, provideSystemModules, registerInternalApps, systemBundleFiles } from './apps/index';
 import { AppPackages } from './core/packages';
 import { createLifoCommand } from '@lifo-sh/core';
 import { newTerminalTab, runInTerminal } from './apps/terminal/TerminalApp';
@@ -69,7 +69,8 @@ async function boot() {
 
   const bus = new EventBus();
   const registry = new AppRegistry();
-  registerBuiltinApps(registry);
+  /** The Dock's pinned apps; the API pins and unpins in place. */
+  const pinned = [...PINNED];
   const files = new FileOps(box, bus);
   const overlay = h('div', { id: 'lf-overlay' });
 
@@ -99,8 +100,38 @@ async function boot() {
       return registry.launch(appId, ctx, arg);
     },
   };
-  /** The Dock's pinned apps; the API pins and unpins in place. */
-  const pinned = [...PINNED];
+  // Apps are packages in the box (src/core/packages.ts): the system apps in /System/Applications,
+  // installed ones in /Applications, all loaded the same way.
+  const packages = new AppPackages({
+    vfs: box.vfs,
+    registry,
+    bus,
+    pinned,
+    importModule: async (source) => {
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      try {
+        return await import(/* @vite-ignore */ url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    },
+    fileUrl: (bytes, type) => URL.createObjectURL(new Blob([bytes as BlobPart], { type })),
+    run: (line, cwd) => box.sandbox.commands.run(line, { cwd }).then((r) => ({ exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr })),
+    registerCommand: (name, file) => box.registry.register(name, createLifoCommand(file, box.vfs)),
+    registerCommandImpl: (name, command) => box.registry.register(name, command),
+    hasCommand: (name) => box.registry.has(name),
+    unregisterCommand: (name) => box.registry.unregister(name),
+    context: () => ctx,
+    quit: (id) => wm.quitApp(id, true),
+    contentInstance,
+  });
+  // The system apps: their bundles in /System/Applications (written when they changed), loaded
+  // from there like any app, before the Dock draws.
+  provideSystemModules();
+  registerInternalApps(registry);
+  await packages.materializeSystem(BUNDLED_APPS.map(systemBundleFiles), SYSTEM_VERSION, (url) => fetch(url).then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)));
+  for (const def of await packages.loadSystem(SYSTEM_ORDER)) registry.register(def, { builtin: true });
+
   /** Menus added through the API, shown after the focused app's menus. */
   const extraMenus: MenuCategory[] = [];
 
@@ -329,27 +360,6 @@ async function boot() {
   // ─── The public API, on the page and in the shell ───
 
   const notifications = new Notifications(root, bus, (appId) => registry.get(appId));
-  // App packages in the box: installed apps, /Applications (src/core/packages.ts).
-  const packages = new AppPackages({
-    vfs: box.vfs,
-    registry,
-    bus,
-    pinned,
-    importModule: async (source) => {
-      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
-      try {
-        return await import(/* @vite-ignore */ url);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    },
-    fileUrl: (bytes, type) => URL.createObjectURL(new Blob([bytes as BlobPart], { type })),
-    run: (line, cwd) => box.sandbox.commands.run(line, { cwd }).then((r) => ({ exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr })),
-    registerCommand: (name, file) => box.registry.register(name, createLifoCommand(file, box.vfs)),
-    unregisterCommand: (name) => box.registry.unregister(name),
-    quit: (id) => wm.quitApp(id, true),
-    contentInstance,
-  });
   const examples = new ExampleRunner({
     registry: new ExampleRegistry(),
     home: HOME,
@@ -406,7 +416,7 @@ async function boot() {
   });
 
   box.registry.register('desktop', createDesktopCommand(() => api));
-  registerBundledCommands(ctx);
+  for (const def of registry.getAll()) if (def.source === 'builtin') packages.registerCommands(def);
 
   // For host pages (same origin) and agents driving the browser: window.lifo.desktop, plus an
   // event once it's there. Not over postMessage: any page that frames the desktop could drive it.
@@ -422,7 +432,6 @@ async function boot() {
 
   // The apps in /Applications, and the ones installed into the box (before the login items, so
   // an installed app can open at startup too); then watch for npm installs from a Terminal.
-  packages.syncBundled(BUNDLED_APPS, (url) => fetch(url).then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)));
   const found = await packages.scan().catch((e) => ({ errors: [String(e)] }));
   for (const err of found.errors) console.warn('[desktop] an installed app could not load:', err);
   packages.watch();

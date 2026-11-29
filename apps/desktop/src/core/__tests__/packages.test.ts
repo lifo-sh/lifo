@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { VFS } from '@lifo-sh/core';
 import { AppRegistry } from '../AppRegistry';
 import { EventBus } from '../EventBus';
-import { AppPackages, APPLICATIONS, GLOBAL_MODULES, packageNameFromSpec, rewriteBareImports, specKind } from '../packages';
+import { AppPackages, APPLICATIONS, GLOBAL_MODULES, SYSTEM_APPLICATIONS, packageNameFromSpec, rewriteBareImports, specKind } from '../packages';
+import { SYSTEM_MODULES, systemBundleFiles } from '../../apps/system';
 import { parseAppManifest, ManifestError, definitionFromManifest } from '../../apps/manifest';
 import type { BundledApp } from '../../apps/index';
 
@@ -140,7 +141,10 @@ describe('app packages in the box', () => {
         return { exitCode: 0, stdout: `added 1 package`, stderr: '' };
       },
       registerCommand: (name, file) => void commands.set(name, file),
+      registerCommandImpl: (name) => void commands.set(name, '(module)'),
+      hasCommand: (name) => commands.has(name),
       unregisterCommand: (name) => void commands.delete(name),
+      context: () => ({}) as never,
       quit: async (id) => void quit.push(id),
       contentInstance: (appId) => ({ appId, mount() {}, unmount() {}, getTitle: () => appId }) as AppInstance,
     });
@@ -227,14 +231,66 @@ describe('app packages in the box', () => {
     await expect(pkgs.install('https://example.com/app.tgz')).rejects.toMatchObject({ code: 'invalid' });
   });
 
-  it('puts the bundled apps in /Applications as folders with their manifest and icon', () => {
-    pkgs.syncBundled(BUNDLED, async () => new Uint8Array([1, 2, 3]));
-    const apps = vfs.readdirStat(APPLICATIONS).map((e) => e.name).sort();
-    expect(apps).toContain('Finder.app');
-    expect(apps).toContain('Code.app');
-    expect(apps).not.toContain('About This Box.app'); // hidden
-    expect(JSON.parse(vfs.readFileString(`${APPLICATIONS}/Code.app/package.json`)).lifo.app.id).toBe('code');
-    expect(vfs.readFileString(`${APPLICATIONS}/Code.app/icon.svg`).startsWith('<svg')).toBe(true);
+  it('writes the system apps into /System/Applications once per version, and links them from /Applications', async () => {
+    const bundles = BUNDLED.map(systemBundleFiles);
+    let fetched = 0;
+    const fetchBytes = async () => (fetched++, new Uint8Array([82, 73, 70, 70]));
+    // An older desktop wrote real folders into /Applications; a link replaces them.
+    vfs.mkdir(`${APPLICATIONS}/Finder.app`, { recursive: true });
+    vfs.writeFile(`${APPLICATIONS}/Finder.app/package.json`, JSON.stringify(MANIFESTS['../../apps/finder/package.json']));
+    expect(await pkgs.materializeSystem(bundles, 'v1', fetchBytes)).toBe(true);
+    expect(fetched).toBe(1); // Firefox's WebP icon
+    const code = `${SYSTEM_APPLICATIONS}/Code.app`;
+    expect(vfs.readdirStat(code).map((e) => e.name).sort()).toEqual(['app.js', 'icon.svg', 'package.json']);
+    const pkg = JSON.parse(vfs.readFileString(`${code}/package.json`));
+    expect(pkg.lifo.app).toMatchObject({ id: 'code', entry: 'app.js' });
+    expect(JSON.parse(vfs.readFileString(`${SYSTEM_APPLICATIONS}/Firefox.app/package.json`)).lifo.commands).toEqual({ browser: 'app.js' });
+    expect(vfs.readFile(`${SYSTEM_APPLICATIONS}/Firefox.app/icon.webp`)).toEqual(new Uint8Array([82, 73, 70, 70]));
+    expect(vfs.readlink(`${APPLICATIONS}/Code.app`)).toBe(code);
+    expect(vfs.readlink(`${APPLICATIONS}/Finder.app`)).toBe(`${SYSTEM_APPLICATIONS}/Finder.app`);
+    expect(vfs.exists(`${APPLICATIONS}/About This Box.app`)).toBe(false); // hidden
     expect(pkgs.appIdAt(`${APPLICATIONS}/Code.app`)).toBe('code');
+    // Same version: nothing is rewritten.
+    vfs.writeFile(`${code}/marker`, 'x');
+    expect(await pkgs.materializeSystem(bundles, 'v1', fetchBytes)).toBe(false);
+    expect(vfs.exists(`${code}/marker`)).toBe(true);
+    // A new version replaces them.
+    expect(await pkgs.materializeSystem(bundles, 'v2', fetchBytes)).toBe(true);
+    expect(vfs.exists(`${code}/marker`)).toBe(false);
+    // The system apps' links aren't installed apps.
+    expect(pkgs.appDirs()).toEqual([]);
+  });
+
+  it('loads the system apps from the box through the same loader, their code from the desktop', async () => {
+    const created: string[] = [];
+    (globalThis as Record<string, unknown>)[SYSTEM_MODULES] = Object.fromEntries(
+      BUNDLED.map((a) => [a.manifest.id, { createInstance: () => (created.push(a.manifest.id), { appId: a.manifest.id }), commands: a.manifest.id === 'firefox' ? () => ({ browser: async () => 0 }) : undefined }]),
+    );
+    await pkgs.materializeSystem(BUNDLED.map(systemBundleFiles), 'v1', async () => new Uint8Array([1]));
+    const defs = await pkgs.loadSystem(['finder', 'examples', 'terminal']);
+    expect(defs.slice(0, 3).map((d) => d.id)).toEqual(['finder', 'examples', 'terminal']);
+    expect(defs).toHaveLength(10);
+    const code = defs.find((d) => d.id === 'code')!;
+    expect(code).toMatchObject({ source: 'builtin', packageDir: `${SYSTEM_APPLICATIONS}/Code.app`, singleton: true });
+    expect(code.icon.startsWith('<svg')).toBe(true);
+    expect(defs.find((d) => d.id === 'firefox')!.icon).toContain('blob:icon'); // the WebP, from the box
+    code.createInstance({} as never);
+    expect(created).toEqual(['code']);
+    // Firefox's `browser` comes from its module; a command already there (a Lifo package's) wins for system apps.
+    const firefox = defs.find((d) => d.id === 'firefox')!;
+    pkgs.registerCommands(firefox);
+    expect(commands.get('browser')).toBe('(module)');
+    commands.set('browser', '/usr/lib/node_modules/other/browser.js');
+    pkgs.registerCommands(firefox);
+    expect(commands.get('browser')).toBe('/usr/lib/node_modules/other/browser.js');
+    delete (globalThis as Record<string, unknown>)[SYSTEM_MODULES];
+  });
+
+  it("a system app's entry says so when it's loaded outside the desktop", async () => {
+    await pkgs.materializeSystem(BUNDLED.map(systemBundleFiles), 'v1', async () => new Uint8Array([1]));
+    // (A distinct source: Node caches data: URL modules by their text; the page's blob URLs are unique.)
+    const entry = `${SYSTEM_APPLICATIONS}/Code.app/app.js`;
+    vfs.writeFile(entry, vfs.readFileString(entry) + '// outside\n');
+    await expect(pkgs.load(`${SYSTEM_APPLICATIONS}/Code.app`, 'builtin')).rejects.toThrow('Code is part of Lifo Desktop and runs only there');
   });
 });

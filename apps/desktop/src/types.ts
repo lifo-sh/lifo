@@ -58,8 +58,10 @@ export interface AppDefinition {
   manifest?: AppManifest;
   /** Bundled with the desktop, installed into the box, or added for this session. */
   source?: AppSource;
-  /** The package's folder in the box, for installed apps. */
+  /** The package's folder in the box: its bundle (/Applications/<Name>.app, or /System/Applications for system apps). */
   packageDir?: string;
+  /** Implementations of its lifo.commands, when its entry module exports `commands` (else they're files run by the Lifo runtime). */
+  commands?: (ctx: AppContext) => Record<string, import('@lifo-sh/core').Command>;
   createInstance(ctx: AppContext, arg?: string): AppInstance;
 }
 

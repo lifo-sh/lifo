@@ -160,6 +160,7 @@ export function definitionFromManifest(
     manifest: m,
     source,
     packageDir,
+    commands: typeof mod.commands === 'function' ? mod.commands : undefined,
     createInstance: create ? (ctx, arg) => create(ctx, arg) : (ctx, arg) => contentInstance(m.id, m.name, mount!, ctx, arg),
   };
 }

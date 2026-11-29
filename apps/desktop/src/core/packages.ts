@@ -2,29 +2,38 @@
 // uninstall, and the /Applications folder.
 //
 // Layout, like macOS: /Applications/<Name>.app is the app bundle, a folder holding the package
-// (package.json with lifo.app, the icon file, the entry module and whatever else it ships).
+// (package.json with lifo.app, the icon file, the entry module and whatever else it ships). The
+// apps that come with the desktop are in /System/Applications, written from the desktop's bundle
+// when they change, and linked from /Applications as on a Mac. All of them load the same way.
 // Installing from npm goes through the box's own `npm install -g` (which fetches the package into
 // /usr/lib/node_modules) and then moves the package into its bundle: /Applications persists with
 // the box's files, while node_modules folders are never saved (core/persistence), so an app
 // installed there would be gone after a reload. A package that appears in /usr/lib/node_modules
 // some other way (`npm install -g` in a Terminal) is moved into /Applications the same way.
-// Bundled apps (their code is in the desktop's bundle) get a bundle with their package.json and
-// icon, so /Applications lists every app.
 //
 // An installed app's entry is read from the box and imported through a blob URL, as the Lifo
 // runtime loads a package's ES module; its lifo.commands are registered with the Lifo runtime
 // too. Apps run in the desktop's page with the same AppContext as the built-in apps: install
 // apps you trust (a web page you don't trust belongs in `desktop register --url`, an iframe).
 
+import type { Command } from '@lifo-sh/core';
 import type { AppContext, AppDefinition, AppInstance } from '../types';
 import type { AppRegistry } from './AppRegistry';
 import type { EventBus } from './EventBus';
-import { definitionFromManifest, parseAppManifest, rasterIcon, ManifestError, type AppManifest, type AppModule } from '../apps/manifest';
-import type { BundledApp } from '../apps/index';
+import { definitionFromManifest, parseAppManifest, rasterIcon, ManifestError, type AppManifest, type AppModule, type AppSource } from '../apps/manifest';
 import { DesktopError } from '../api/types';
 
 export const GLOBAL_MODULES = '/usr/lib/node_modules';
 export const APPLICATIONS = '/Applications';
+export const SYSTEM_APPLICATIONS = '/System/Applications';
+const SYSTEM_VERSION_FILE = `${SYSTEM_APPLICATIONS}/.version`;
+
+/** A system app's bundle, to write into /System/Applications: file name -> text, or a URL to fetch bytes from. */
+export interface SystemBundle {
+  name: string;
+  hidden: boolean;
+  files: Record<string, string | { url: string }>;
+}
 
 /** The parts of the box's VFS this uses. */
 export interface PackageFs {
@@ -35,6 +44,9 @@ export interface PackageFs {
   mkdir(path: string, opts?: { recursive?: boolean }): void;
   readdirStat(path: string): Array<{ name: string; type: string }>;
   stat(path: string): { type: string };
+  symlink(target: string, path: string): void;
+  readlink(path: string): string;
+  unlink(path: string): void;
   rmdirRecursive(path: string): void;
   watch(path: string, cb: () => void): () => void;
 }
@@ -53,7 +65,12 @@ export interface PackagesDeps {
   run(line: string, cwd?: string): Promise<{ exitCode: number; stdout: string; stderr: string }>;
   /** Register a terminal command from a file in a package, with the Lifo runtime. */
   registerCommand(name: string, file: string): void;
+  /** Register a command an app's module implements (its `commands` export). */
+  registerCommandImpl(name: string, command: Command): void;
+  hasCommand(name: string): boolean;
   unregisterCommand(name: string): void;
+  /** The context apps get (for an app module's `commands(ctx)`). */
+  context(): AppContext;
   /** Close all of an app's windows (before it's removed). */
   quit(appId: string): Promise<unknown>;
   contentInstance: (appId: string, title: string, mount: NonNullable<AppModule['mount']>, ctx: AppContext, arg?: string) => AppInstance;
@@ -110,7 +127,7 @@ export class AppPackages {
   }
 
   /** Load an installed package: its manifest, entry module and icon, as an AppDefinition. */
-  async load(dir: string): Promise<AppDefinition> {
+  async load(dir: string, source: AppSource = 'installed'): Promise<AppDefinition> {
     const pkgPath = join(dir, 'package.json');
     if (!this.d.vfs.exists(pkgPath)) throw new DesktopError('not_found', `no package.json in ${dir}`);
     let pkg: unknown;
@@ -134,7 +151,7 @@ export class AppPackages {
       throw new DesktopError('invalid', `${m.package}: its entry ${m.entry} failed to load: ${(e as Error).message}`);
     }
     try {
-      return definitionFromManifest(m, mod, this.icon(dir, m), 'installed', this.d.contentInstance, dir);
+      return definitionFromManifest(m, mod, this.icon(dir, m), source, this.d.contentInstance, dir);
     } catch (e) {
       throw new DesktopError('invalid', e instanceof ManifestError ? e.message : String(e));
     }
@@ -160,15 +177,100 @@ export class AppPackages {
     if (existing) registry.unregister(def.id); // a new version, or a session app of the same id
     registry.register(def);
     this.installed.set(def.id, def.packageDir!);
-    for (const [name, file] of Object.entries(def.manifest?.commands ?? {})) {
-      const path = join(def.packageDir!, file);
-      if (this.d.vfs.exists(path)) this.d.registerCommand(name, path);
-    }
+    this.registerCommands(def);
     bus.emit('app:register', { appId: def.id });
     if (def.manifest?.dock && !this.d.pinned.includes(def.id)) {
       this.d.pinned.push(def.id);
       bus.emit('dock:change', {});
     }
+  }
+
+  /**
+   * An app's terminal commands (its lifo.commands): from its module's `commands` export when it
+   * has one, else the files, run by the Lifo runtime. A system app's command doesn't replace one
+   * already there (a Lifo package installed with the same name); an installed app's does.
+   */
+  registerCommands(def: AppDefinition): void {
+    const names = Object.entries(def.manifest?.commands ?? {});
+    if (!names.length) return;
+    const impls = def.commands?.(this.d.context()) ?? {};
+    for (const [name, file] of names) {
+      if (def.source === 'builtin' && this.d.hasCommand(name)) continue;
+      if (impls[name]) this.d.registerCommandImpl(name, impls[name]);
+      else if (def.packageDir && this.d.vfs.exists(join(def.packageDir, file))) this.d.registerCommand(name, join(def.packageDir, file));
+    }
+  }
+
+  // ─── System apps ───
+
+  /**
+   * Write the system apps' bundles into /System/Applications, when they changed (`version`
+   * differs from the one written last; otherwise nothing is written), and link each from
+   * /Applications, as on a Mac.
+   */
+  async materializeSystem(bundles: SystemBundle[], version: string, fetchBytes: (url: string) => Promise<Uint8Array>): Promise<boolean> {
+    const { vfs } = this.d;
+    const current = vfs.exists(SYSTEM_VERSION_FILE) ? vfs.readFileString(SYSTEM_VERSION_FILE) : null;
+    const missing = bundles.some((b) => !vfs.exists(join(SYSTEM_APPLICATIONS, `${b.name}.app`)));
+    const write = current !== version || missing;
+    if (write) {
+      const bytes = new Map<string, Uint8Array>();
+      await Promise.all(
+        bundles.flatMap((b) => Object.values(b.files).filter((f): f is { url: string } => typeof f !== 'string').map(async (f) => bytes.set(f.url, await fetchBytes(f.url)))),
+      );
+      if (vfs.exists(SYSTEM_APPLICATIONS)) vfs.rmdirRecursive(SYSTEM_APPLICATIONS);
+      vfs.mkdir(SYSTEM_APPLICATIONS, { recursive: true });
+      for (const b of bundles) {
+        const dir = join(SYSTEM_APPLICATIONS, `${b.name}.app`);
+        vfs.mkdir(dir, { recursive: true });
+        for (const [name, data] of Object.entries(b.files)) vfs.writeFile(join(dir, name), typeof data === 'string' ? data : bytes.get(data.url)!);
+      }
+      vfs.writeFile(SYSTEM_VERSION_FILE, version);
+    }
+    if (!vfs.exists(APPLICATIONS)) vfs.mkdir(APPLICATIONS, { recursive: true });
+    for (const b of bundles) {
+      if (b.hidden) continue;
+      const link = join(APPLICATIONS, `${b.name}.app`);
+      const target = join(SYSTEM_APPLICATIONS, `${b.name}.app`);
+      if (this.linkTarget(link) === target) continue;
+      // An older desktop wrote these as folders; a link takes their place.
+      if (vfs.exists(link) || this.linkTarget(link) !== null) {
+        const m = this.manifestAt(link);
+        if (this.linkTarget(link) === null && m && !this.isSystemId(m.id, bundles)) continue; // someone's app with that name
+        if (this.linkTarget(link) !== null) vfs.unlink(link);
+        else vfs.rmdirRecursive(link);
+      }
+      vfs.symlink(target, link);
+    }
+    return write;
+  }
+
+  private isSystemId(id: string, bundles: SystemBundle[]): boolean {
+    return bundles.some((b) => {
+      const pkg = b.files['package.json'];
+      return typeof pkg === 'string' && pkg.includes(`"id": ${JSON.stringify(id)}`);
+    });
+  }
+
+  private linkTarget(path: string): string | null {
+    try {
+      return this.d.vfs.readlink(path);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Load the system apps from /System/Applications, through the same loader as installed apps, in `order`. */
+  async loadSystem(order: string[] = []): Promise<AppDefinition[]> {
+    const { vfs } = this.d;
+    if (!vfs.exists(SYSTEM_APPLICATIONS)) return [];
+    const dirs = vfs
+      .readdirStat(SYSTEM_APPLICATIONS)
+      .filter((e) => e.type === 'directory' && e.name.endsWith('.app'))
+      .map((e) => join(SYSTEM_APPLICATIONS, e.name));
+    const defs = await Promise.all(dirs.map((dir) => this.load(dir, 'builtin')));
+    const at = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
+    return defs.sort((a, b) => at(a.id) - at(b.id));
   }
 
   /** Where a package's bundle goes: /Applications/<Name>.app, or "<Name> (<id>).app" when that's taken. */
@@ -271,24 +373,6 @@ export class AppPackages {
     };
     const offs = [vfs.watch(GLOBAL_MODULES, later), vfs.watch(APPLICATIONS, later)];
     return () => offs.forEach((off) => off());
-  }
-
-  /** /Applications entries for the bundled apps: a folder with their package.json and icon. */
-  syncBundled(apps: BundledApp[], fetchBytes: (url: string) => Promise<Uint8Array>): void {
-    const { vfs } = this.d;
-    if (!vfs.exists(APPLICATIONS)) vfs.mkdir(APPLICATIONS, { recursive: true });
-    for (const app of apps) {
-      if (app.manifest.hidden) continue;
-      const dir = join(APPLICATIONS, `${app.manifest.name}.app`);
-      if (!vfs.exists(dir)) vfs.mkdir(dir, { recursive: true });
-      const pkg = JSON.stringify(app.packageJson, null, 2) + '\n';
-      const pkgPath = join(dir, 'package.json');
-      if (!vfs.exists(pkgPath) || vfs.readFileString(pkgPath) !== pkg) vfs.writeFile(pkgPath, pkg);
-      const iconPath = join(dir, app.iconFile.name);
-      if (vfs.exists(iconPath)) continue;
-      if (app.iconFile.svg) vfs.writeFile(iconPath, app.iconFile.svg);
-      else if (app.iconFile.url) void fetchBytes(app.iconFile.url).then((b) => vfs.writeFile(iconPath, b), () => {});
-    }
   }
 
   /** The app id of an /Applications entry (or any app package folder), if it is one. */
