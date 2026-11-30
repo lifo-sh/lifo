@@ -352,8 +352,16 @@ function readWord(input: string, pos: number): { token: Token; end: number } | n
       while (i < input.length && input[i] !== '"') {
         if (input[i] === '\\' && i + 1 < input.length) {
           const nextCh = input[i + 1];
-          // Inside double quotes, only these chars are special with backslash
-          if (nextCh === '"' || nextCh === '\\' || nextCh === '$' || nextCh === '`') {
+          // Inside double quotes, only these chars are special with backslash. `\$`, `\\` and
+          // `\`` are literal: a part of their own, as in a here-document, so the double-quoted
+          // text around them is still expanded and they aren't ("\$HOME" is $HOME, "\\$HOME" is
+          // a backslash before the expansion).
+          if (nextCh === '$' || nextCh === '\\' || nextCh === '`') {
+            if (dqText) parts.push({ text: dqText, quoted: 'double' });
+            dqText = '';
+            parts.push({ text: nextCh, quoted: 'single' });
+            i += 2;
+          } else if (nextCh === '"') {
             dqText += nextCh;
             i += 2;
           } else {
