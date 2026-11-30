@@ -29,7 +29,7 @@ import {
   type BoxAuth,
   type Kernel,
 } from '@lifo-sh/core';
-import type { CommandContext, ITerminal } from '@lifo-sh/core';
+import type { ITerminal } from '@lifo-sh/core';
 import gitCommand from 'lifo-pkg-git';
 import ffmpegCommand from 'lifo-pkg-ffmpeg';
 import fastfetchCommand from 'lifo-pkg-fastfetch';
@@ -40,7 +40,8 @@ import calCommand from 'lifo-pkg-cal';
 import bcCommand from 'lifo-pkg-bc';
 import manCommand from 'lifo-pkg-man';
 import { registerAgentCommands } from './agent';
-import { SITE_ORIGIN, askSite, relayUrl } from './site';
+import { SITE_ORIGIN, askSite } from './site';
+import { registerLinuxCommands } from './linux-commands';
 import orchdCommand from 'orchd/lifo';
 
 /**
@@ -148,30 +149,8 @@ export async function bootShell(
   for (const name of ['pip', 'pip3']) {
     registry.register(name, async (ctx) => (await import('lifo-pkg-python')).pip(ctx));
   }
-  // Nix (lifo-pkg-nix): real nixpkgs binaries in a Linux guest on WebAssembly. Loaded the first
-  // time someone types `nix`; the kernel (about 12 MB) and the packages download only then. The
-  // guest reaches the internet through the page's relay when there is one.
-  const withRelay = async (ctx: CommandContext) => {
-    if (!ctx.env.LIFO_NIX_WISP) {
-      const url = await relayUrl();
-      if (url) ctx.env = { ...ctx.env, LIFO_NIX_WISP: url };
-    }
-    return ctx;
-  };
-  registry.register('nix', async (ctx) => (await import('lifo-pkg-nix')).default(await withRelay(ctx)));
-  registry.register('nix-shell', async (ctx) => (await import('lifo-pkg-nix')).nixShell(await withRelay(ctx)));
-  // Alpine and Debian with apk and apt (lifo-pkg-nix's linux commands), in the same guest as nix,
-  // loaded on first use. With LIFO_LINUX=alpine (or debian) set, commands Lifo doesn't have run
-  // from that distro (the registry's fallback, which loads nothing while LIFO_LINUX is unset).
-  const linux = () => import('lifo-pkg-nix/linux');
-  for (const name of ['alpine', 'debian', 'apk', 'apt', 'apt-get']) {
-    registry.register(name, async (ctx) => (await linux()).linuxCommands[name](await withRelay(ctx)));
-  }
-  registry.addFallback(async (name, env) => {
-    if (env.LIFO_LINUX !== 'alpine' && env.LIFO_LINUX !== 'debian') return undefined;
-    const command = (await linux()).linuxFallback(name, env);
-    return command && (async (ctx: CommandContext) => command(await withRelay(ctx)));
-  });
+  // nix, alpine, debian, apk and apt (lifo-pkg-nix), loaded on first use (linux-commands.ts).
+  registerLinuxCommands((name, command) => registry.register(name, command), (fallback) => registry.addFallback(fallback));
   if (opts.pkgs?.includes('ffmpeg')) registry.register('ffmpeg', ffmpegCommand);
   if (opts.pkgs?.includes('orchd')) registry.register('orchd', orchdCommand);
   if (opts.pkgs?.includes('agent')) registerAgentCommands(registry);

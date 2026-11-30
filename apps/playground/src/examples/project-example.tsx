@@ -9,6 +9,7 @@ import { ExamplePanel } from '@/components/example-panel';
 import { PreviewTabs, type PreviewTab } from '@/components/preview-tabs';
 import { TerminalArea } from '@/components/terminal-area';
 import { bootShell, browserCorsEnv, playgroundAuth } from '@/lib/shell';
+import { registerLinuxCommands } from '@/lib/linux-commands';
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable';
 
 export interface ProjectExampleProps {
@@ -26,8 +27,9 @@ export interface ProjectExampleProps {
   /** Offer "Prune node_modules" in the box menu (Expo projects) — shrinks the
    *  box to just what Metro needs before snapshotting. */
   pruneable?: boolean;
-  /** Extra in-VM packages to register in this example's shells (git is always on). */
-  pkgs?: Array<'git' | 'ffmpeg' | 'orchd'>;
+  /** Extra in-VM packages to register in this example's shells (git is always on). `linux`: nix, alpine,
+   *  debian, apk and apt (lifo-pkg-nix), which every page shell has; terminal 0 needs them registered here. */
+  pkgs?: Array<'git' | 'ffmpeg' | 'orchd' | 'linux'>;
 }
 
 /**
@@ -83,6 +85,7 @@ export function ProjectExample({ title, subtitle, files, cwd, previewPort, previ
     const wanted = pkgs ?? ['git'];
     if (wanted.includes('git')) sb.commands.register('git', gitCommand);
     if (wanted.includes('orchd')) sb.commands.register('orchd', orchdCommand);
+    if (wanted.includes('linux')) registerLinuxCommands((name, command) => sb.commands.register(name, command), (fallback) => sb.commands.fallback(fallback));
     if (wanted.includes('ffmpeg')) {
       const { default: ffmpegCommand } = await import('lifo-pkg-ffmpeg');
       sb.commands.register('ffmpeg', ffmpegCommand);
@@ -103,7 +106,7 @@ export function ProjectExample({ title, subtitle, files, cwd, previewPort, previ
     if (!sb) return;
     void bootShell(term, sb.kernel, {
       network: true,
-      pkgs: pkgs ?? ['git'],
+      pkgs: (pkgs ?? ['git']).filter((p) => p !== 'linux') as Array<'git' | 'ffmpeg' | 'orchd'>,
       cwd,
       env: { ...browserCorsEnv(), ...env },
     });
