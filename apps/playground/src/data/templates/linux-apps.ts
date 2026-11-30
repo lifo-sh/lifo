@@ -66,6 +66,10 @@ const server = http
         res.writeHead(200, { 'content-type': type });
         return res.end(fs.readFileSync('.' + url.pathname));
       }
+      if (url.pathname !== '/') {
+        res.writeHead(404, { 'content-type': 'text/plain' });
+        return res.end('Not found');
+      }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(page());
     } catch (e) {
@@ -151,6 +155,10 @@ const server = http
         res.writeHead(303, { location: '/' });
         return res.end();
       }
+      if (req.url !== '/') {
+        res.writeHead(404, { 'content-type': 'text/plain' });
+        return res.end('Not found');
+      }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(await page());
     } catch (e) {
@@ -200,26 +208,35 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 const qr = (text) => sh(\`nix shell nixpkgs#qrencode -c qrencode -t SVG -m 2 -s 8 -o - \${quote(text)}\`);
 
-http
-  .createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    const text = (url.searchParams.get('text') || 'https://lifo.sh').slice(0, 300);
-    try {
-      const svg = await qr(text);
-      const version = (await sh('nix shell nixpkgs#qrencode -c qrencode --version 2>&1 | head -1')).trim();
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(\`<!doctype html><meta charset="utf-8"><title>QR codes</title>
+let version = 'qrencode';
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname !== '/') {
+    res.writeHead(404, { 'content-type': 'text/plain' });
+    return res.end('Not found');
+  }
+  const text = (url.searchParams.get('text') || 'https://lifo.sh').slice(0, 300);
+  try {
+    const svg = await qr(text);
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(\`<!doctype html><meta charset="utf-8"><title>QR codes</title>
 <style>body{font:15px system-ui;background:#0b0c10;color:#e6e6e6;max-width:720px;margin:40px auto;padding:0 16px}input,button{font:inherit;padding:6px 10px;width:auto}.qr{background:#fff;display:inline-block;border-radius:10px;padding:8px;margin-top:16px}code{color:#9ece6a}</style>
 <h1>QR codes</h1>
 <p>This page and its server run in a Lifo box. Each code is drawn by <code>\${esc(version)}</code> from nixpkgs (fetched from cache.nixos.org, its signature checked), running in a Linux kernel compiled to WebAssembly.</p>
 <form><input name="text" size="40" value="\${esc(text)}"> <button>Make a QR code</button></form>
 <div class="qr">\${svg.slice(svg.indexOf('<svg'))}</div>\`);
-    } catch (e) {
-      res.writeHead(500, { 'content-type': 'text/plain' });
-      res.end(String(e.message || e));
-    }
-  })
-  .listen(3000, () => console.log('QR codes on http://localhost:3000 (the first request fetches qrencode)'));
+  } catch (e) {
+    res.writeHead(500, { 'content-type': 'text/plain' });
+    res.end(String(e.message || e));
+  }
+});
+
+// Fetch qrencode (and what it needs) from cache.nixos.org first; the preview shows the page once
+// the server is listening.
+sh('nix shell nixpkgs#qrencode -c qrencode --version 2>&1')
+  .then((out) => (version = out.split('\\n').find((line) => line.startsWith('qrencode version')) || version))
+  .then(() => server.listen(3000, () => console.log('QR codes on http://localhost:3000')));
 `,
     [`${root}/README.md`]: `# QR codes (Nix)
 
