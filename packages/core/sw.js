@@ -334,6 +334,23 @@ function vmRequest(boxId, port, path, request, bodyB64) {
 // Hop-by-hop / response-forbidden headers we must not replay
 const STRIP_HEADERS = new Set(['set-cookie', 'content-encoding', 'content-length', 'transfer-encoding', 'connection', 'keep-alive']);
 
+/**
+ * A redirect's Location, kept in the box. The app thinks it's served at http://localhost:<port>,
+ * so it redirects to /path (Express's res.redirect('/')) or http://localhost:<port>/path, and the
+ * browser following either lands on the host's own server. Both get the box's prefix back.
+ * Relative ones (./done) already resolve against the request's URL; other sites are left alone.
+ */
+function boxedLocation(location, boxId, port) {
+	const absolutePath = location.startsWith('/') && !location.startsWith('//');
+	let u;
+	try { u = new URL(location, 'http://localhost:' + port + '/'); } catch { return location; }
+	const loopback = /^http:\/\//i.test(location) && /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(u.hostname);
+	if (!absolutePath && !loopback) return location;
+	const rest = u.pathname + u.search + u.hash;
+	if (SW_PREFIX.test(u.pathname) || SW_PREFIX_PORT.test(u.pathname)) return rest;
+	return '/_sw/' + boxId + '/' + (absolutePath ? port : u.port || '80') + rest;
+}
+
 async function serveFromVm(event, boxId, port, path) {
 	let bodyB64 = '';
 	if (event.request.method !== 'GET' && event.request.method !== 'HEAD') {
@@ -355,6 +372,9 @@ async function serveFromVm(event, boxId, port, path) {
 		headers[k] = v;
 		if (k.toLowerCase() === 'content-type') contentType = String(v).toLowerCase();
 		if (k.toLowerCase() === 'x-lifo') lifoMarker = String(v);
+		if (k.toLowerCase() === 'location' && res.statusCode >= 300 && res.statusCode < 400) {
+			headers[k] = boxedLocation(String(v), boxId, port);
+		}
 	}
 
 	// Port not bound: render the friendly auto-reloading 404 for documents
