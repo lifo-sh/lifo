@@ -11,6 +11,17 @@ function quoteArg(a: string): string {
   return "'" + a.replace(/'/g, `'\\''`) + "'";
 }
 
+/**
+ * The error exec and execFile call back with: the run's own, or for a non-zero exit Node's
+ * "Command failed", with the exit code as `code`. Code that probes for a tool
+ * (`exec('command -v sqlite3', (err) => ...)`) or checks that a step worked reads it; without
+ * it every exit but 127 looked like success.
+ */
+function callbackError(err: Error | null, code: number, cmdLine: string, stderr: string): Error | null {
+  if (err || !code) return err;
+  return Object.assign(new Error(`Command failed: ${cmdLine}\n${stderr}`), { code, killed: false, signal: null, cmd: cmdLine });
+}
+
 /** A readable-ish stream stub for a child's stdout/stderr. */
 function makeStream() {
   const s = new EventEmitter() as EventEmitter & Record<string, unknown>;
@@ -93,7 +104,7 @@ export function createChildProcess(executeCapture?: ExecuteCapture, executeCaptu
       else if (err) child.stderr.emit('data', Buffer.from(err.message));
       child.stderr.emit('end');
       child.stderr.emit('close');
-      if (cb) cb(err, out, errOut || (err ? err.message : ''));
+      if (cb) cb(callbackError(err, code, cmdLine, errOut), out, errOut || (err ? err.message : ''));
       if (isEnoent) {
         // Node emits 'error' (and no 'exit') when a binary never launches. Only
         // emit it if something is listening — an unhandled 'error' would throw
