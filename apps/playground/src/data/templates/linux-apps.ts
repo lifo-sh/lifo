@@ -155,7 +155,7 @@ const server = http
         res.writeHead(303, { location: '/' });
         return res.end();
       }
-      if (req.url !== '/') {
+      if (new URL(req.url, 'http://localhost').pathname !== '/') {
         res.writeHead(404, { 'content-type': 'text/plain' });
         return res.end('Not found');
       }
