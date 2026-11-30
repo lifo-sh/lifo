@@ -37,7 +37,7 @@ async function ensureFfmpeg() {
 
 async function makeTone(hz) {
   fs.mkdirSync('out', { recursive: true });
-  await sh(\`alpine ffmpeg -loglevel error -y -f lavfi -i sine=frequency=\${hz}:duration=2 out/tone-\${hz}.wav\`);
+  await sh(\`alpine ffmpeg -loglevel error -y -f lavfi -i sine=frequency=\${hz}:duration=2 -af volume=6,afade=t=in:d=0.3,afade=t=out:st=1.2:d=0.8 out/tone-\${hz}.wav\`);
   await sh(\`alpine ffmpeg -loglevel error -y -i out/tone-\${hz}.wav -filter_complex showwavespic=s=640x120:colors=7aa2f7 -frames:v 1 out/tone-\${hz}.png\`);
 }
 
