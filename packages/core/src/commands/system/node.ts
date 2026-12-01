@@ -624,10 +624,20 @@ function rewriteDynamicImports(source: string): string {
  * @babel/generator declares `class Buffer`). The module's own declaration
  * then wins; positional arguments are unaffected.
  */
-const SHADOWABLE_WRAPPER_PARAMS = ['console', 'process', 'Buffer', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'global', 'window', 'document', 'self', 'navigator', 'fetch'];
+const SHADOWABLE_WRAPPER_PARAMS = ['console', 'process', 'Buffer', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'global', 'window', 'document', 'self', 'navigator', 'fetch', 'define'];
+
+/**
+ * `define` is the LAST wrapper parameter and no caller passes it, so inside a
+ * module it is always undefined, as in Node. Without it a bare `define` reads
+ * the host page's global: once the page has an AMD loader (Monaco's
+ * vs/loader.js sets `define.amd`), every UMD package takes its AMD branch,
+ * registers with that loader and leaves `module.exports` empty. tslib is UMD,
+ * so `require('tslib')` returned {} and @supabase/realtime-js failed with
+ * "tslib_1.__importDefault is not a function".
+ */
 
 function buildWrapperParams(source: string): string {
-	const params = ['exports', 'require', 'module', '__filename', '__dirname', 'console', 'process', 'Buffer', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'global', '__importMetaUrl', '__importMeta', '__importMetaResolve', 'window', 'document', 'self', 'navigator', 'fetch'];
+	const params = ['exports', 'require', 'module', '__filename', '__dirname', 'console', 'process', 'Buffer', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'global', '__importMetaUrl', '__importMeta', '__importMetaResolve', 'window', 'document', 'self', 'navigator', 'fetch', 'define'];
 	return params.map((p) => {
 		if (!SHADOWABLE_WRAPPER_PARAMS.includes(p)) return p;
 		// Direct declaration, e.g. `const Buffer = ...` / `class Buffer {}`.
