@@ -1,3 +1,9 @@
+## 0.10.38
+
+### Patch Changes
+
+- `node`: a module no longer sees the host page's AMD `define`. When the page had a module loader on it (Monaco's, for example), packages built to check for `define` first registered themselves there instead of exporting: `tslib` came back empty and `@supabase/supabase-js` failed with `tslib_1.__importDefault is not a function`. `define` is now undefined inside a module, as in Node.
+
 ## 0.10.37
 
 ### Patch Changes
