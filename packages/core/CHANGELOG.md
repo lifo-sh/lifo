@@ -1,3 +1,12 @@
+## 0.10.39
+
+### Patch Changes
+
+- browser-metro 1.5.26 (exact pin, was 1.5.23). Brings:
+  - a cut-off package-server response is never cached or bundled (RapidNative/reactnative-run#180). A truncated package body used to be bundled and the preview failed with `')' expected`.
+  - new modules are sent as `added` in hot-update patches, so a patch never requires a module before it is defined (RapidNative/reactnative-run#176).
+  - a deleted file that is still imported gets a stub instead of a dangling module id (RapidNative/reactnative-run#178).
+
 ## 0.10.38
 
 ### Patch Changes
