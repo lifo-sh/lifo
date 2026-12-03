@@ -1182,6 +1182,75 @@ exports.__esModule = true;
 // ---------------------------------------------------------------------------
 
 /**
+ * NativeWind's safe-area utilities (`pt-safe`, `pb-safe-offset-4`,
+ * `pt-safe-or-[12px]`, `inset-safe`, `h-screen-safe`, ...) for the Tailwind
+ * CDN that styles editor previews.
+ *
+ * The preview's Tailwind runtime gets only the project's `theme.extend`, not
+ * NativeWind's preset, so none of these classes produced any CSS. On a phone
+ * NativeWind resolves them from the safe-area insets, so a header written as
+ * `pt-safe-offset-[12px]` sits below the status bar; in the preview it got no
+ * top padding at all and drew under the frame's status bar and notch, even
+ * though `useSafeAreaInsets()` in the same preview reported the frame's inset.
+ *
+ * Mirrors nativewind/dist/tailwind/safe-area.js (base utilities, plus the
+ * `-offset-<n>` = inset + n and `-or-<n>` = max(inset, n) variants). Each inset
+ * reads `--rn-safe-area-inset-<edge>`, which the host that draws the device
+ * frame sets to the insets it reserves (RapidNative: preview-safe-area.ts);
+ * without it, `env(safe-area-inset-<edge>)` as on the web.
+ *
+ * A function expression, so it can sit in `tailwind.config.plugins` as is.
+ */
+export const NATIVEWIND_SAFE_AREA_PLUGIN =
+  'function(api){' +
+  'function i(e){return "var(--rn-safe-area-inset-"+e+", env(safe-area-inset-"+e+", 0px))";}' +
+  'var T=i("top"),R=i("right"),B=i("bottom"),L=i("left");' +
+  'var H="calc(100vh - ("+T+" + "+B+"))";' +
+  'var base={};' +
+  // margin/padding/scroll-margin/scroll-padding families: <p>-safe, <p>x-, <p>y-, <p>s-, <p>e-, <p>t-, <p>r-, <p>b-, <p>l-
+  // (s/e use the left inset, as NativeWind does)
+  '[["m","margin"],["p","padding"],["scroll-m","scrollMargin"],["scroll-p","scrollPadding"]].forEach(function(f){' +
+  'var c=f[0],p=f[1];' +
+  'base[c+"-safe"]=[[p+"Top",T],[p+"Right",R],[p+"Bottom",B],[p+"Left",L]];' +
+  'base[c+"x-safe"]=[[p+"Right",R],[p+"Left",L]];' +
+  'base[c+"y-safe"]=[[p+"Top",T],[p+"Bottom",B]];' +
+  'base[c+"s-safe"]=[[p+"InlineStart",L]];' +
+  'base[c+"e-safe"]=[[p+"InlineEnd",L]];' +
+  'base[c+"t-safe"]=[[p+"Top",T]];' +
+  'base[c+"r-safe"]=[[p+"Right",R]];' +
+  'base[c+"b-safe"]=[[p+"Bottom",B]];' +
+  'base[c+"l-safe"]=[[p+"Left",L]];' +
+  '});' +
+  'base["inset-safe"]=[["top",T],["right",R],["bottom",B],["left",L]];' +
+  'base["inset-x-safe"]=[["right",R],["left",L]];' +
+  'base["inset-y-safe"]=[["top",T],["bottom",B]];' +
+  'base["start-safe"]=[["insetInlineStart",L]];' +
+  'base["end-safe"]=[["insetInlineEnd",L]];' +
+  'base["top-safe"]=[["top",T]];base["right-safe"]=[["right",R]];base["bottom-safe"]=[["bottom",B]];base["left-safe"]=[["left",L]];' +
+  'base["min-h-screen-safe"]=[["minHeight",H]];base["max-h-screen-safe"]=[["maxHeight",H]];base["h-screen-safe"]=[["height",H]];' +
+  'function decl(d,f){var o={};d.forEach(function(x){o[x[0]]=f(x[1]);});return o;}' +
+  'var u={},off={},or={};' +
+  'Object.keys(base).forEach(function(k){var d=base[k];' +
+  'u["."+k]=decl(d,function(v){return v;});' +
+  'off[k+"-offset"]=function(x){return decl(d,function(v){return "calc("+v+" + "+x+")";});};' +
+  'or[k+"-or"]=function(x){return decl(d,function(v){return "max("+v+", "+x+")";});};' +
+  '});' +
+  'api.addUtilities(u);' +
+  'var opts={values:api.theme("spacing"),supportsNegativeValues:true};' +
+  'api.matchUtilities(off,opts);api.matchUtilities(or,opts);' +
+  '}';
+
+/**
+ * Adds the editor preview's Tailwind CDN plugins to the config the preceding
+ * script set (`tailwind.config=...`). The CDN watches writes to
+ * `tailwind.config` and its fields, so this rebuilds with the plugins.
+ */
+export const TAILWIND_CDN_PLUGINS_SCRIPT =
+  'tailwind.config.plugins=(tailwind.config.plugins||[]).concat([' +
+  NATIVEWIND_SAFE_AREA_PLUGIN +
+  ']);';
+
+/**
  * Console interception — forwards console.* calls to the parent editor window
  * via postMessage so the editor can display them in its console panel.
  */
