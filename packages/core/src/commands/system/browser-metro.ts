@@ -35,6 +35,7 @@ import {
   GLOBALS_PREAMBLE, CLASSNAME_PATCH_MODULE, NATIVEWIND_SHIM,
   EXPO_FONT_SHIM, REANIMATED_SHIM, GESTURE_HANDLER_SHIM, WEBVIEW_SHIM,
   CONSOLE_INTERCEPT_SCRIPT, SM_RESOLVER_AND_ERROR_HANDLERS, LAYER_SELECTION_SCRIPT,
+  TAILWIND_CDN_PLUGINS_SCRIPT,
   buildExpoConstantsShim,
 } from './browser-metro-shims.js';
 
@@ -344,9 +345,11 @@ export function extractTailwindConfig(
 
 /**
  * Build the full editor head block: globals setup, env vars, expo polyfill,
- * console intercept, error handlers, layer selection, pinch zoom, tailwind config.
+ * console intercept, error handlers, layer selection, pinch zoom, tailwind config
+ * (plus the CDN plugins that stand in for NativeWind's preset: safe-area utilities).
+ * Exported for tests.
  */
-function buildEditorHeadBlock(env: Record<string, string>, tailwindConfigScript: string): string {
+export function buildEditorHeadBlock(env: Record<string, string>, tailwindConfigScript: string): string {
   const envScript = Object.entries(env)
     .filter(([k]) => /^(EXPO_PUBLIC_|NEXT_PUBLIC_)/.test(k))
     .map(([k, v]) => `globalThis.process.env.${k} = ${JSON.stringify(v)};`)
@@ -366,7 +369,7 @@ function buildEditorHeadBlock(env: Record<string, string>, tailwindConfigScript:
     SM_RESOLVER_AND_ERROR_HANDLERS +
     LAYER_SELECTION_SCRIPT +
     '</' + 'script>' +
-    '<script>' + tailwindConfigScript + '</' + 'script>'
+    '<script>' + tailwindConfigScript + ';' + TAILWIND_CDN_PLUGINS_SCRIPT + '</' + 'script>'
   );
 }
 

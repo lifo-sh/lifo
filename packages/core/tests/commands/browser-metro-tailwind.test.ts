@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildEditorHeadBlock,
   extractTailwindConfig,
   loadTailwindConfigModules,
   projectTailwindVersion,
@@ -248,5 +249,68 @@ describe('projectTailwindVersion', () => {
     expect(projectTailwindVersion('{"devDependencies":{"tailwindcss":"3.3.2"}}')).toBe('3.3.2');
     expect(projectTailwindVersion('{}')).toBe('3');
     expect(projectTailwindVersion(undefined)).toBe('3');
+  });
+});
+
+/**
+ * NativeWind's safe-area classes in editor previews (artboards).
+ *
+ * The preview's Tailwind CDN gets the project's theme but not NativeWind's
+ * preset, so `pt-safe-offset-[12px]` (a converted app's header) produced no
+ * CSS: the header got no top padding and drew under the device frame's status
+ * bar and notch, while on a phone it sits below them. The editor head block
+ * must register the safe-area utilities, reading the inset the host frame sets
+ * in --rn-safe-area-inset-<edge>.
+ */
+describe('editor head — NativeWind safe-area utilities', () => {
+  type Decls = Record<string, string>;
+
+  /** Runs the head block's Tailwind config script, then its plugins against a minimal Tailwind plugin API. */
+  function editorTailwind(configScript: string) {
+    const head = buildEditorHeadBlock({}, configScript);
+    const scripts = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    const twScript = scripts.find((s) => s.includes('tailwind.config='))!;
+    const tailwind: { config: { plugins?: unknown[]; theme?: unknown; darkMode?: string } } = { config: {} };
+    new Function('tailwind', twScript)(tailwind);
+    const statics: Record<string, Decls> = {};
+    const dynamic: Record<string, (v: string) => Decls> = {};
+    for (const p of tailwind.config.plugins ?? []) {
+      (p as (api: unknown) => void)({
+        addUtilities: (u: Record<string, Decls>) => Object.assign(statics, u),
+        matchUtilities: (u: Record<string, (v: string) => Decls>) => Object.assign(dynamic, u),
+        theme: () => ({ 3: '0.75rem' }),
+      });
+    }
+    return { config: tailwind.config, statics, dynamic };
+  }
+
+  const TOP = 'var(--rn-safe-area-inset-top, env(safe-area-inset-top, 0px))';
+  const BOTTOM = 'var(--rn-safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))';
+
+  it('pads a header by the frame inset plus its offset (pt-safe-offset-[12px])', () => {
+    const { dynamic } = editorTailwind('tailwind.config={darkMode:"class"}');
+    expect(dynamic['pt-safe-offset']?.('12px')).toEqual({ paddingTop: `calc(${TOP} + 12px)` });
+  });
+
+  it('has the base, -offset and -or utilities NativeWind has', () => {
+    const { statics, dynamic } = editorTailwind('tailwind.config={darkMode:"class"}');
+    expect(statics['.pt-safe']).toEqual({ paddingTop: TOP });
+    expect(statics['.pb-safe']).toEqual({ paddingBottom: BOTTOM });
+    expect(statics['.py-safe']).toEqual({ paddingTop: TOP, paddingBottom: BOTTOM });
+    expect(statics['.top-safe']).toEqual({ top: TOP });
+    expect(statics['.h-screen-safe']).toEqual({ height: `calc(100vh - (${TOP} + ${BOTTOM}))` });
+    expect(dynamic['pb-safe-offset']?.('24px')).toEqual({ paddingBottom: `calc(${BOTTOM} + 24px)` });
+    expect(dynamic['mt-safe-or']?.('0.75rem')).toEqual({ marginTop: `max(${TOP}, 0.75rem)` });
+    expect(dynamic['inset-x-safe-offset']).toBeTypeOf('function');
+  });
+
+  it("keeps the project's theme and dark mode", () => {
+    const configScript = extractTailwindConfig(
+      `module.exports = { darkMode: 'class', theme: { extend: { colors: { brand: '#ec305a' } } } };`,
+    );
+    const { config } = editorTailwind(configScript);
+    expect(config.darkMode).toBe('class');
+    expect(JSON.stringify(config.theme)).toContain('#ec305a');
+    expect(config.plugins).toHaveLength(1);
   });
 });
