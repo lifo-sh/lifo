@@ -1,3 +1,9 @@
+## 0.10.40
+
+### Patch Changes
+
+- `browser-metro --editor`: NativeWind's safe-area classes work in editor previews (lifo-sh/lifo#170). The artboard's Tailwind didn't get NativeWind's preset, so `pt-safe`, `pt-safe-offset-*`, `pb-safe-offset-*`, `inset-safe` and `h-screen-safe` produced no CSS and headers sat under the frame's status bar and notch. They now read `--rn-safe-area-inset-<edge>`, which the host page sets to the frame's insets, falling back to the browser's own safe-area value. Phones and the live web preview are unchanged.
+
 ## 0.10.39
 
 ### Patch Changes
