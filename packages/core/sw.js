@@ -124,6 +124,38 @@ const PATH_SHIM = `(function(){
     Boxed.prototype = Orig.prototype;
     window[name] = Boxed;
   });
+  // http://localhost:<port> (127.0.0.0/8, [::1], *.localhost) is a server in this page's own box, as on the
+  // machine the app thinks it runs on, and as Firefox in the box resolves it: an app's backend
+  // URL (http://127.0.0.1:54321 for Supabase) works unchanged. fetch, XHR and EventSource go
+  // to the same box through /_sw/<port>/; WebSocket is the shim below.
+  var LOOPBACK = /^(localhost|[a-z0-9.-]+\\.localhost|127(\\.\\d{1,3}){3}|\\[::1\\]|0\\.0\\.0\\.0)$/i;
+  var loopback = function (u) {
+    try {
+      var x = new URL(String(u), location.href);
+      if (x.protocol !== 'http:' || x.origin === location.origin || !LOOPBACK.test(x.hostname)) return null;
+      return '/_sw/' + (x.port || '80') + x.pathname + x.search;
+    } catch (e) { return null; }
+  };
+  var nativeFetch = window.fetch;
+  window.fetch = function (input, init) {
+    var isReq = typeof Request === 'function' && input instanceof Request;
+    var to = loopback(isReq ? input.url : input);
+    if (!to) return nativeFetch.apply(this, arguments);
+    return nativeFetch.call(this, isReq ? new Request(to, input) : to, init);
+  };
+  var xhrOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    var to = loopback(url);
+    if (to) arguments[1] = to;
+    return xhrOpen.apply(this, arguments);
+  };
+  if (typeof window.EventSource === 'function') {
+    var OrigES = window.EventSource;
+    var BoxedES = function (url, options) { return new OrigES(loopback(url) || url, options); };
+    BoxedES.prototype = OrigES.prototype;
+    ['CONNECTING', 'OPEN', 'CLOSED'].forEach(function (k) { BoxedES[k] = OrigES[k]; });
+    window.EventSource = BoxedES;
+  }
   // Reload persistence: with the prefix stripped, reloading a top-level
   // preview tab would hit "/" and load the playground instead. Save the
   // restore target (with the CURRENT route at unload time, so client-side
@@ -211,10 +243,13 @@ const WS_SHIM = `(function(){
   function LifoWebSocket(url, protocols){
     var u; try{ u = new URL(url, location.href); }catch(_){ return new OrigWS(url, protocols); }
     // WebSocket URLs use ws:/wss: schemes, so URL.origin never equals the
-    // page's http(s) origin — compare host + scheme instead. Only same-host
-    // ws(s) connections tunnel through the SW; anything else stays native.
+    // page's http(s) origin — compare host + scheme instead. Same-host ws(s)
+    // connections tunnel through the SW, and so does ws://localhost:<port>
+    // (127.0.0.1, [::1]): a server in this page's box, through /_sw/<port>/.
+    // Anything else stays native.
     var sameHost = u.host === location.host && (u.protocol === 'ws:' || u.protocol === 'wss:');
-    if(!sameHost) return new OrigWS(url, protocols);
+    var loop = !sameHost && u.protocol === 'ws:' && /^(localhost|[a-z0-9.-]+\\.localhost|127(\\.\\d{1,3}){3}|\\[::1\\]|0\\.0\\.0\\.0)$/i.test(u.hostname);
+    if(!sameHost && !loop) return new OrigWS(url, protocols);
     var self = this;
     this.url = u.href;
     this.readyState = 0;
@@ -226,7 +261,7 @@ const WS_SHIM = `(function(){
     this._listeners = {open:[],message:[],close:[],error:[]};
     this.connId = 'ws'+(seq++)+'-'+Math.random().toString(36).slice(2);
     conns.set(this.connId, this);
-    navigator.serviceWorker.controller.postMessage({type:'ws-open',connId:this.connId,url:u.pathname+u.search,protocol:this.protocol});
+    navigator.serviceWorker.controller.postMessage({type:'ws-open',connId:this.connId,url:(loop?'/_sw/'+(u.port||'80'):'')+u.pathname+u.search,protocol:this.protocol});
     this.__open=function(){ self.readyState=1; self.__emit('open',{}); };
     this.__msg=function(b64,binary){
       var data;
@@ -550,9 +585,21 @@ async function boxForRequest(event) {
 	return null;
 }
 
+/** Hosts a box page means its own box by (Firefox in the box resolves the same ones there). */
+const LOOPBACK_HOST = /^(localhost|[a-z0-9.-]+\.localhost|127(\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/i;
+
 self.addEventListener('fetch', (event) => {
 	const url = new URL(event.request.url);
-	if (url.origin !== self.location.origin) return;
+	if (url.origin !== self.location.origin) {
+		// A box page's request for http://localhost:<port> (127.0.0.1, [::1]) is for a server in
+		// its own box, as on the machine the app thinks it runs on. The page's shim turns fetch,
+		// XHR, EventSource and WebSocket into /_sw/<port>/ already; this covers the rest (an
+		// <img>, a <script>). Everything else goes to the network untouched.
+		const box = event.clientId ? clientBox.get(event.clientId) : null;
+		if (!box || url.protocol !== 'http:' || !LOOPBACK_HOST.test(url.hostname)) return;
+		event.respondWith(serveFromVm(event, box.boxId, parseInt(url.port || '80', 10), url.pathname + url.search));
+		return;
+	}
 
 	// Entry point: /_sw/<boxId>/<port>/... → strip prefix, map the document.
 	const m = url.pathname.match(SW_PREFIX);

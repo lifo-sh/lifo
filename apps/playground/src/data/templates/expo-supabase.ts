@@ -70,21 +70,16 @@ if (require('os').platform() === 'lifo') {
 module.exports = config;
 `;
 
-	// Standard Supabase config lives in .env, exactly like a real Expo project —
-	// EXPO_PUBLIC_* vars are inlined by Metro. The only Lifo-specific bit is the
-	// URL path (/_sw/54321), which the service worker routes to the in-VM server.
-	files[`${root}/.env`] = `EXPO_PUBLIC_SUPABASE_URL=/_sw/54321\nEXPO_PUBLIC_SUPABASE_ANON_KEY=${TINBASE_ANON_KEY}\n`;
+	// Standard Supabase config lives in .env, exactly like a real Expo project:
+	// EXPO_PUBLIC_* vars are inlined by Metro, and the URL is the one `supabase start`
+	// prints. Localhost ports are the box's own servers, in the preview as in Firefox.
+	files[`${root}/.env`] = `EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321\nEXPO_PUBLIC_SUPABASE_ANON_KEY=${TINBASE_ANON_KEY}\n`;
 
 	files[`${root}/lib/supabase.js`] = `import { createClient } from '@supabase/supabase-js'
 
 // Standard supabase-js against the tinbase server running in the Lifo VM.
-// The URL + anon key come from .env, exactly like a real Supabase project;
-// the URL is resolved to an absolute one so the service worker can route it.
-// (During static rendering there is no \`location\` — any absolute base works,
-// the client only fetches in effects, which don't run server-side.)
-const base = typeof location !== 'undefined' ? location.origin : 'http://localhost:54321'
-const url = new URL(process.env.EXPO_PUBLIC_SUPABASE_URL, base).href
-export const supabase = createClient(url, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY, {
+// The URL + anon key come from .env, exactly like a real Supabase project.
+export const supabase = createClient(process.env.EXPO_PUBLIC_SUPABASE_URL, process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 })
 `;
@@ -313,11 +308,10 @@ Edit the SQL and restart the backend to re-apply.
 
 The app
 -------
-lib/supabase.js creates the supabase-js client from .env — exactly like a real
-Expo project (EXPO_PUBLIC_* vars are inlined by Metro). The only Lifo-specific
-bit is the URL:
-  EXPO_PUBLIC_SUPABASE_URL=/_sw/54321
-which the service worker routes to the in-VM backend.
+lib/supabase.js creates the supabase-js client from .env, exactly like a real
+Expo project (EXPO_PUBLIC_* vars are inlined by Metro):
+  EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+A localhost port is a server in this box, in the preview and in Firefox alike.
 `;
 
 	return files;
