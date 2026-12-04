@@ -25,6 +25,7 @@
 - `child_process.exec` and `execFile` call back with an error when the command exits non-zero, with the exit code as `code`, as in Node (#165).
 - Shell: a `#` inside a word doesn't start a comment (#159); `\$`, `\\` and `` \` `` stay literal inside double quotes (#166).
 - Service worker previews: `localhost` ports are the box's own servers (#153), and a box server's redirects stay in the box (#164).
+- `importSnapshot()` (and anything else that gunzips) rejects once on a corrupt archive, without also leaving an unhandled promise rejection (#163).
 
 ## 0.10.41
 
