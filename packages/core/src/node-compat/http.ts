@@ -858,10 +858,18 @@ export function createHttp(
     return req;
   }
 
-  function httpCreateServer(requestHandler?: (req: unknown, res: unknown) => void): Server {
+  // Node's createServer([options][, requestListener]): the options come first when given
+  // (Next.js 16.5 passes { maxHeaderSize }). They are server tuning a box has no use for, so
+  // only the listener is kept; registering the options object as one broke every request
+  // ("fn.apply is not a function").
+  type RequestListener = (req: unknown, res: unknown) => void;
+  function httpCreateServer(optionsOrListener?: object | RequestListener, maybeListener?: RequestListener): Server {
     if (!portRegistry) {
       throw new Error('http.createServer() is not supported in Lifo');
     }
+    const requestHandler = typeof optionsOrListener === 'function'
+      ? (optionsOrListener as RequestListener)
+      : typeof maybeListener === 'function' ? maybeListener : undefined;
     return new Server(portRegistry, activeServers, requestHandler);
   }
 

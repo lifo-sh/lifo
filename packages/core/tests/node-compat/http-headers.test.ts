@@ -79,3 +79,34 @@ describe("http client responses from the box's own servers", () => {
 		expect(r.stdout).toBe(`true ${JSON.stringify(BYTES)}\nstring:${BYTES.length}\n`);
 	});
 });
+
+describe('createServer([options][, requestListener])', () => {
+	// Next.js 16.5: http.createServer({ maxHeaderSize }, requestListener). The options object
+	// used to be registered as the 'request' listener, so every request failed with
+	// "fn.apply is not a function".
+	it('takes the listener after an options object', async () => {
+		const box = await Sandbox.create();
+		await serve(box, 4410, `
+			require('http').createServer({ maxHeaderSize: undefined, keepAliveTimeout: 5000 }, (req, res) => {
+				res.end('with options');
+			}).listen(4410);
+		`);
+		const res = await dispatchRequest(box.kernel.portRegistry, 4410, { method: 'GET', url: '/', headers: {} });
+		expect(res.statusCode).toBe(200);
+		expect(new TextDecoder().decode(res.bodyBytes)).toBe('with options');
+	});
+
+	it('still takes a listener alone, or options alone with a later on("request")', async () => {
+		const box = await Sandbox.create();
+		await serve(box, 4411, `require('http').createServer((req, res) => res.end('alone')).listen(4411);`);
+		await serve(box, 4412, `
+			const s = require('http').createServer({});
+			s.on('request', (req, res) => res.end('later'));
+			s.listen(4412);
+		`);
+		const alone = await dispatchRequest(box.kernel.portRegistry, 4411, { method: 'GET', url: '/', headers: {} });
+		const later = await dispatchRequest(box.kernel.portRegistry, 4412, { method: 'GET', url: '/', headers: {} });
+		expect(new TextDecoder().decode(alone.bodyBytes)).toBe('alone');
+		expect(new TextDecoder().decode(later.bodyBytes)).toBe('later');
+	});
+});
