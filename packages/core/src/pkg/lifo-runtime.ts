@@ -17,6 +17,7 @@ import { Buffer } from '../node-compat/buffer.js';
 import { createModuleMap } from '../node-compat/index.js';
 import { ProcessExitError } from '../node-compat/index.js';
 import type { NodeContext } from '../node-compat/index.js';
+import { parse as parseModule } from 'acorn';
 
 // ─── Types ───
 
@@ -113,25 +114,153 @@ function isEsmSource(source: string): boolean {
   return /(?:^|\n)\s*(?:import\s|export\s)/m.test(source);
 }
 
+// ─── The running core, for packages that import it ───
+
 /**
- * Rewrite bare specifier imports/exports to CDN URLs so the module
- * can be loaded via blob URL + import().
- *
- *   import { X } from 'foo'  →  import { X } from 'https://esm.sh/foo'
- *   import('foo')             →  import('https://esm.sh/foo')
+ * Bare specifiers a package gets from the running Lifo instead of the CDN: `@lifo-sh/core`
+ * is the core that runs the box, so a package's `instanceof VFSError` and the like see the
+ * same classes, and no second core is downloaded.
  */
-function rewriteImportsToCdn(source: string, cdn: string): string {
-  // Static imports/re-exports: from 'specifier' or from "specifier"
-  let result = source.replace(
-    /(from\s+)(["'])([^"'./][^"']*)\2/g,
-    (_, prefix, quote, spec) => `${prefix}${quote}${cdn}/${spec}${quote}`,
-  );
-  // Dynamic import(): import('specifier') or import("specifier")
-  result = result.replace(
-    /(import\s*\(\s*)(["'])([^"'./][^"']*)\2(\s*\))/g,
-    (_, prefix, quote, spec, suffix) => `${prefix}${quote}${cdn}/${spec}${quote}${suffix}`,
-  );
-  return result;
+const HOST_MODULES: Record<string, () => Promise<Record<string, unknown>>> = {
+  '@lifo-sh/core': () => import('../index.js') as unknown as Promise<Record<string, unknown>>,
+};
+
+const HOST_MODULE_REGISTRY = Symbol.for('lifo-sh.runtime.host-modules');
+
+function hostModuleRegistry(): Record<string, Record<string, unknown>> {
+  return ((_g[HOST_MODULE_REGISTRY as unknown as string] as Record<string, Record<string, unknown>> | undefined) ??= {});
+}
+
+async function loadHostModule(spec: string): Promise<Record<string, unknown> | null> {
+  const load = HOST_MODULES[spec];
+  if (!load) return null;
+  const registry = hostModuleRegistry();
+  return (registry[spec] ??= await load());
+}
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/** An ES module that re-exports a host module (see HOST_MODULES) from the realm's registry. */
+function hostModuleSource(spec: string, mod: Record<string, unknown>): string {
+  const names = Object.keys(mod).filter((k) => k !== 'default' && IDENTIFIER.test(k));
+  const lines = [`const m = globalThis[Symbol.for('lifo-sh.runtime.host-modules')][${JSON.stringify(spec)}];`];
+  if (names.length > 0) lines.push(`export const { ${names.join(', ')} } = m;`);
+  lines.push(`export default ('default' in m ? m.default : m);`);
+  return lines.join('\n') + '\n';
+}
+
+// ─── A package's ES modules, loaded from the VFS ───
+
+/** One module per file and run: a URL the host's import() loads, with its imports pointing at the others. */
+interface EsmGraph {
+  cdn: string;
+  vfs: VFS;
+  urls: Map<string, Promise<string>>;
+  loading: Set<string>;
+  created: string[];
+}
+
+function moduleUrlFor(graph: EsmGraph, source: string): string {
+  if (isNode) {
+    const encoded = typeof btoa === 'function'
+      ? btoa(unescape(encodeURIComponent(source)))
+      : (_g['Buffer'] as { from(s: string, e: string): { toString(e: string): string } }).from(source, 'utf-8').toString('base64');
+    return `data:text/javascript;base64,${encoded}`;
+  }
+  const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+  graph.created.push(url);
+  return url;
+}
+
+/** A relative import's file in the VFS: as written, then with .js/.mjs, then as a directory's index. */
+function resolveRelative(vfs: VFS, fromFile: string, spec: string): string | null {
+  const abs = resolve(dirname(fromFile), spec);
+  for (const p of [abs, `${abs}.js`, `${abs}.mjs`, join(abs, 'index.js'), join(abs, 'index.mjs')]) {
+    try {
+      if (vfs.stat(p).type === 'file') return p;
+    } catch { /* next */ }
+  }
+  return null;
+}
+
+/** The import specifiers of an ES module, with their positions (the quoted string). */
+function importSpecifiers(source: string, filename: string): Array<{ spec: string; start: number; end: number }> {
+  let ast: { body: Array<Record<string, unknown>> };
+  try {
+    ast = parseModule(source, { ecmaVersion: 'latest', sourceType: 'module', allowHashBang: true }) as unknown as typeof ast;
+  } catch (e) {
+    throw new Error(`${filename}: ${(e as Error).message}`);
+  }
+  const out: Array<{ spec: string; start: number; end: number }> = [];
+  const add = (node: unknown) => {
+    const n = node as { type?: string; value?: unknown; start: number; end: number } | null;
+    if (n?.type === 'Literal' && typeof n.value === 'string') out.push({ spec: n.value, start: n.start, end: n.end });
+  };
+  for (const node of ast.body) {
+    if (node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration' || node.type === 'ExportNamedDeclaration') {
+      add(node.source);
+    }
+  }
+  // import('x') can sit anywhere: walk the tree for ImportExpression nodes with a literal.
+  const stack: unknown[] = [ast];
+  while (stack.length > 0) {
+    const n = stack.pop() as Record<string, unknown> | null;
+    if (!n || typeof n !== 'object') continue;
+    if (n.type === 'ImportExpression') add(n.source);
+    for (const k in n) {
+      const v = n[k];
+      if (v && typeof v === 'object' && k !== 'loc') stack.push(v);
+    }
+  }
+  return out;
+}
+
+async function loadEsmFile(graph: EsmGraph, file: string): Promise<string> {
+  const known = graph.urls.get(file);
+  if (known) {
+    if (graph.loading.has(file)) {
+      throw new Error(`lifo: ${file} is part of an import cycle, which a Lifo package's files can't have yet`);
+    }
+    return known;
+  }
+  graph.loading.add(file);
+  const pending = (async () => {
+    const source = stripShebang(graph.vfs.readFileString(file));
+    const edits: Array<{ start: number; end: number; url: string }> = [];
+    for (const { spec, start, end } of importSpecifiers(source, file)) {
+      let url: string | null = null;
+      if (spec.startsWith('./') || spec.startsWith('../') || spec.startsWith('/')) {
+        const target = resolveRelative(graph.vfs, file, spec);
+        if (!target) throw new Error(`lifo: cannot find '${spec}' imported from ${file}`);
+        url = await loadEsmFile(graph, target);
+      } else if (HOST_MODULES[spec]) {
+        url = await hostModuleUrl(graph, spec);
+      } else if (!/^[a-z][a-z\d+.-]*:/i.test(spec)) {
+        url = `${graph.cdn}/${spec}`;
+      }
+      if (url) edits.push({ start, end, url });
+    }
+    let out = source;
+    for (const e of edits.sort((a, b) => b.start - a.start)) {
+      out = out.slice(0, e.start) + JSON.stringify(e.url) + out.slice(e.end);
+    }
+    return moduleUrlFor(graph, out);
+  })();
+  graph.urls.set(file, pending);
+  try {
+    return await pending;
+  } finally {
+    graph.loading.delete(file);
+  }
+}
+
+async function hostModuleUrl(graph: EsmGraph, spec: string): Promise<string> {
+  const key = `host:${spec}`;
+  const known = graph.urls.get(key);
+  if (known) return known;
+  const pending = loadHostModule(spec).then((mod) => moduleUrlFor(graph, hostModuleSource(spec, mod!)));
+  graph.urls.set(key, pending);
+  return pending;
 }
 
 /**
@@ -151,10 +280,12 @@ export function createLifoCommand(
 
     // ── ESM path: rewrite imports to CDN, load via blob URL ──
     if (isEsmSource(source)) {
-      return executeEsmCommand(source, ctx, lifo);
+      return executeEsmCommand(entryPath, vfs, ctx, lifo);
     }
 
     // ── CJS path: wrap in new Function() ──
+    // require() is synchronous, so the host modules it can return are loaded first.
+    for (const spec of Object.keys(HOST_MODULES)) await loadHostModule(spec);
     return executeCjsCommand(source, entryPath, vfs, ctx, lifo);
   };
 }
@@ -225,34 +356,20 @@ async function ensureHttpsLoader(): Promise<void> {
 }
 
 async function executeEsmCommand(
-  source: string,
+  entryPath: string,
+  vfs: VFS,
   ctx: CommandContext,
   lifo: LifoAPI,
 ): Promise<number> {
-  const cdn = getCdn(ctx.env);
-  const rewritten = rewriteImportsToCdn(source, cdn);
-
-  // In Node.js, register an HTTPS loader so CDN imports work,
-  // and use data: URLs (Node doesn't support blob: for import).
+  // In Node.js, register an HTTPS loader so CDN imports work (files load as data: URLs,
+  // as Node has no blob: imports).
   if (isNode) {
     await ensureHttpsLoader();
   }
 
-  let url: string;
-  let needsRevoke = false;
-
-  if (isNode) {
-    const encoded = typeof btoa === 'function'
-      ? btoa(unescape(encodeURIComponent(rewritten)))
-      : (_g['Buffer'] as { from(s: string, e: string): { toString(e: string): string } }).from(rewritten, 'utf-8').toString('base64');
-    url = `data:text/javascript;base64,${encoded}`;
-  } else {
-    const blob = new Blob([rewritten], { type: 'application/javascript' });
-    url = URL.createObjectURL(blob);
-    needsRevoke = true;
-  }
-
+  const graph: EsmGraph = { cdn: getCdn(ctx.env), vfs, urls: new Map(), loading: new Set(), created: [] };
   try {
+    const url = await loadEsmFile(graph, entryPath);
     const mod = await import(/* @vite-ignore */ /* webpackIgnore: true */ url);
     const handler = mod.default;
 
@@ -271,9 +388,7 @@ async function executeEsmCommand(
     }
     return 1;
   } finally {
-    if (needsRevoke) {
-      URL.revokeObjectURL(url);
-    }
+    for (const url of graph.created) URL.revokeObjectURL(url);
   }
 }
 
@@ -305,6 +420,10 @@ function executeCjsCommand(
   // Minimal require for lifo commands
   function lifoRequire(name: string): unknown {
     if (moduleCache.has(name)) return moduleCache.get(name);
+
+    // The running core (see HOST_MODULES)
+    const host = hostModuleRegistry()[name];
+    if (host && HOST_MODULES[name]) return host;
 
     // Built-in modules
     if (moduleMap[name]) {
