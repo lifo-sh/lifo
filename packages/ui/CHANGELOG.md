@@ -1,5 +1,11 @@
 # @lifo-sh/ui
 
+## 0.11.0
+
+### Patch Changes
+
+- No code changes. Released with `@lifo-sh/core` 0.11.0 so the two accept each other: 0.10.4 only allows core `^0.10.36`, and npm refuses to install it next to core 0.11.0 (`ERESOLVE`).
+
 ## 0.10.4
 
 ### Patch Changes

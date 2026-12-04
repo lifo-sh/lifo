@@ -13,7 +13,9 @@ builds.
 2. **Bump and write the changelog** on a branch named `release/lifo-core-<version>`:
    - `packages/core/package.json` and `packages/cli/package.json`: the new version. Patch for
      fixes, minor for new commands or APIs.
-   - `packages/ui/package.json`, only if ui changed.
+   - `packages/ui/package.json`, if ui changed, and on every minor version of core: ui's peer
+     range on core is `^<core version>`, so a ui left on the old minor can't be installed
+     next to the new core with npm (`ERESOLVE`).
    - `packages/core/CHANGELOG.md`: a section for the version, newest first, saying what a
      user will notice.
    - `pnpm install` so `pnpm-lock.yaml` follows.
@@ -35,7 +37,7 @@ builds.
    pnpm build
    pnpm --filter @lifo-sh/core publish
    pnpm --filter lifo-sh publish
-   pnpm --filter @lifo-sh/ui publish        # only if ui changed
+   pnpm --filter @lifo-sh/ui publish        # if ui changed or core's minor moved
    ```
    Publish core before the CLI: the CLI's dependency on core is rewritten to the exact new
    version, which has to exist. The same goes for the packages the CLI ships with (`lifo-pkg-git`,
