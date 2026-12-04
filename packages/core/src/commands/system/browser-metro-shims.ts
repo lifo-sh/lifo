@@ -488,6 +488,21 @@ exports.useColorScheme = function useColorScheme() {
   };
 };
 
+// NativeWind 4's imperative API: colorScheme.get() / .set() / .toggle(). Apps that drive dark mode from
+// outside React call it (a converted web app's theme toggle adds .dark to <html>, which the app's DOM
+// bridge forwards as colorScheme.set). Without it the toggle reached nothing here: the icon flipped,
+// useColorScheme() kept answering "light" and every artboard stayed light (on a phone it switches).
+// It shares the hook's state, so every useColorScheme() in every artboard of the tab follows it.
+exports.colorScheme = {
+  get: function() { return _getEffective(); },
+  set: function(scheme) {
+    _persistAndBroadcast(scheme === "light" || scheme === "dark" ? scheme : "system");
+  },
+  toggle: function() {
+    _persistAndBroadcast(_getEffective() === "dark" ? "light" : "dark");
+  }
+};
+
 exports.vars = function vars(obj) {
   var result = {};
   result.__cssVars = obj;
