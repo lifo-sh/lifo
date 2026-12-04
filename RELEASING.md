@@ -38,14 +38,17 @@ builds.
    pnpm --filter @lifo-sh/ui publish        # only if ui changed
    ```
    Publish core before the CLI: the CLI's dependency on core is rewritten to the exact new
-   version, which has to exist. The same goes for the `lifo-pkg-*` packages the CLI ships with
-   (git, vi, nano, less, python): publish any whose local version isn't on npm yet
-   (`pnpm --filter lifo-pkg-git publish`) before the CLI.
+   version, which has to exist. The same goes for the packages the CLI ships with (`lifo-pkg-git`,
+   `-vi`, `-nano`, `-less`, `-python`, `-bun`, `-agent` and `lifo-adapter-next`): publish any
+   whose local version isn't on npm yet (`pnpm --filter lifo-pkg-git publish`) before the CLI.
+   `pnpm build` must build every package you publish (a package it skips is published with no
+   `dist/`); check with `pnpm --filter <name> pack --dry-run`.
 
-   `lifo-pkg-agent` (the `agent` and `browser` commands, and the `/api/browse` handler) is not
-   on npm yet. The website builds against a stub until it is (website/next.config.ts): publish
-   it, then `pnpm add lifo-pkg-agent@<version>` in the website before deploying, or the landing
-   page's Agent tab, `browser` and `/api/browse` say "not available in this build".
+   `lifo-pkg-agent` (the `agent` and `browser` commands, and the `/api/browse` handler) is on
+   npm, but the website doesn't depend on it yet and builds against a stub
+   (website/next.config.ts): `pnpm add lifo-pkg-agent@<version>` in the website before
+   deploying, or the landing page's Agent tab, `browser` and `/api/browse` say "not available
+   in this build".
 
 6. **Check the registry**: `npm view lifo-sh version`, then `npx lifo-sh@<version> --help` in an
    empty directory.

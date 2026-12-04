@@ -1,16 +1,8 @@
 # lifo-pkg-nix
 
-## Unreleased
-
-- Alpine 3.24 and Debian 13: `alpine`, `debian`, `apk`, `apt`, `apt-get`, with unkernel's
-  distro images attached to the running guest (the same one as Nix) and a writable layer kept
-  per machine (Node: `~/.cache/lifo-linux`) or per site (browsers: IndexedDB). Programs see the
-  box's `/home`, `/tmp` and other top-level folders and start in its working directory.
-- `linuxFallback`, for core's command fallback: with `LIFO_LINUX=alpine|debian`, commands Lifo
-  doesn't have run from that distro, installed on first use.
-- On a Debian host (Lifo Cloud's containers), `debian`, `apt` and `apt-get` run natively.
-
 ## 0.1.0
+
+First release on npm.
 
 - `nix run`, `nix shell` (`-c`, or an interactive shell on a terminal), `nix path-info` and
   `nix-shell -p` (`--run`), with prebuilt aarch64-linux nixpkgs binaries from cache.nixos.org
@@ -18,3 +10,10 @@
 - Names resolve through the nixpkgs-multiverse index; narinfo signatures and NAR hashes are
   checked; downloads are cached (Node: ~/.cache/lifo-nix, browsers: the Cache API).
 - The native path: the host's `nix` or `nix-portable` in Node on Linux.
+- Alpine 3.24 and Debian 13: `alpine`, `debian`, `apk`, `apt`, `apt-get`, with unkernel's
+  distro images attached to the running guest (the same one as Nix) and a writable layer kept
+  per machine (Node: `~/.cache/lifo-linux`) or per site (browsers: IndexedDB). Programs see the
+  box's `/home`, `/tmp` and other top-level folders and start in its working directory.
+- `linuxFallback`, for core's command fallback: with `LIFO_LINUX=alpine|debian`, commands Lifo
+  doesn't have run from that distro, installed on first use.
+- On a Debian host (Lifo Cloud's containers), `debian`, `apt` and `apt-get` run natively.
