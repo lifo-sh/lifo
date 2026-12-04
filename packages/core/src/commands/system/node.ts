@@ -649,6 +649,8 @@ const SHADOWABLE_WRAPPER_PARAMS = ['console', 'process', 'Buffer', 'setTimeout',
  * "tslib_1.__importDefault is not a function".
  */
 
+const EVAL_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-pe', '-ep']);
+
 function buildWrapperParams(source: string): string {
 	// setImmediate/clearImmediate come after fetch (added after the rest): browsers have none, so a
 	// bare `setImmediate(...)` (napi-rs loaders, emnapi) threw outside a Node host. `define` stays last.
@@ -1038,6 +1040,7 @@ function createNodeRun(
 			ctx.stdout.write('       node -v\n\n');
 			ctx.stdout.write('Options:\n');
 			ctx.stdout.write('  -e, --eval <code>   evaluate code\n');
+			ctx.stdout.write('  -p, --print <code>  evaluate code and print the result\n');
 			ctx.stdout.write('  -v, --version       print version\n\n');
 			ctx.stdout.write('Limitations:\n');
 			ctx.stdout.write('  - ESM support via auto-transform (import/export → require/exports)\n');
@@ -1051,15 +1054,24 @@ function createNodeRun(
 		let filename: string;
 		let scriptArgs: string[];
 
-		// Handle -e / --eval
-		if (ctx.args.length > 0 && (ctx.args[0] === '-e' || ctx.args[0] === '--eval')) {
-			if (ctx.args.length < 2) {
-				ctx.stderr.write('node: -e requires an argument\n');
+		// -e / --eval runs code; -p / --print (also -pe) runs it and prints its value at the end.
+		let evalFlags = 0;
+		let print = false;
+		while (evalFlags < ctx.args.length && EVAL_FLAGS.has(ctx.args[evalFlags])) {
+			if (ctx.args[evalFlags] !== '-e' && ctx.args[evalFlags] !== '--eval') print = true;
+			evalFlags++;
+		}
+		if (evalFlags > 0) {
+			if (ctx.args.length <= evalFlags) {
+				ctx.stderr.write(`node: ${ctx.args[evalFlags - 1]} requires an argument\n`);
 				return 1;
 			}
-			source = ctx.args[1];
+			const code = ctx.args[evalFlags];
+			// Node evaluates -p code as a script and prints its completion value, which only a
+			// direct eval gives back from inside the module wrapper.
+			source = print ? `return eval(${JSON.stringify(code)});` : code;
 			filename = '[eval]';
-			scriptArgs = ctx.args.slice(2);
+			scriptArgs = ctx.args.slice(evalFlags + 1);
 		} else if (ctx.args.length > 0) {
 			// Run script file
 			const scriptPath = resolve(ctx.cwd, ctx.args[0]);
@@ -1307,7 +1319,8 @@ function createNodeRun(
 			env: { NAPI_RS_FORCE_WASI: 'true', ...packageAdapterEnv(filename, scriptArgs, ctx.env), ...ctx.env },
 			stdout: runStdout,
 			stderr: runStderr,
-			argv: [filename, ...scriptArgs],
+			// Code from -e/-p has no script path in argv, as in Node.
+			argv: filename === '[eval]' ? scriptArgs : [filename, ...scriptArgs],
 			filename,
 			dirname: dir,
 			signal: ctx.signal,
@@ -2452,6 +2465,8 @@ function createNodeRun(
 			globalThis.addEventListener('unhandledrejection', rejectionHandler as EventListener);
 		}
 
+		/** node -p: the value to print, once the code has run. */
+		let printed: { value: unknown } | null = null;
 		const mainImportMetaUrl = 'file://' + filename;
 		const mainImportMeta = { url: mainImportMetaUrl, dirname: dir, filename };
 		const mainImportMetaResolve = (specifier: string) => { throw new Error(`import.meta.resolve('${specifier}') is not supported`); };
@@ -2469,6 +2484,7 @@ function createNodeRun(
 				nodeFetch, // fetch (CORS-proxied for known hosts)
 				runSetImmediate, runClearImmediate,
 			);
+			if (print) printed = { value: result };
 
 			// Await if ESM (async IIFE returns a promise). The synchronous body of
 			// the script has now run, so we're event-driven from here — a
@@ -2619,6 +2635,8 @@ function createNodeRun(
 			}
 			return 1;
 		} finally {
+			// node -p prints its value as the process exits, after whatever the code started.
+			if (printed) (nodeConsole.log as (...a: unknown[]) => void)(printed.value);
 			for (const k of Object.keys(savedHelpers)) ga[k] = savedHelpers[k];
 			if (!isRealNode) {
 				ga.process = savedProcess;
