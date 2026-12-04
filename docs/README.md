@@ -30,6 +30,7 @@ Where Lifo runs and how to start it in each place.
 - [Servers and previews](build/previews.md): servers in a box, and showing them in your page
 - [Packages](build/packages.md): `npm`, `lifo install`, writing a Lifo package
 - [Python](build/python.md): `python3` and `pip` in a box (CPython on WebAssembly)
+- [Nix packages](build/nix.md): real nixpkgs binaries with `nix run` and `nix shell` (preview)
 - [An AI agent in the tab](build/agents.md): `agent` (WebLLM on WebGPU) and `browser`, a text web browser
 - [Embedding](build/embedding.md): a terminal, file explorer and preview in your app, or the playground
 - [Lifo Desktop](build/desktop.md): its API for windows and apps (`window.lifo.desktop`), the `desktop` command, Firefox

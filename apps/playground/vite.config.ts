@@ -43,6 +43,9 @@ export default defineConfig(({ command }) => ({
       '@xterm/addon-fit',
       '@xterm/addon-webgl',
       'isomorphic-git',
+      // lifo-pkg-nix's decoders, which it imports only when `nix` first runs.
+      'lifo-pkg-nix > fzstd',
+      'lifo-pkg-nix > xz-decompress',
     ],
   },
   // Module workers: the Isolation example's box worker (src/lib/box.worker.ts) loads core, which
@@ -79,6 +82,8 @@ export default defineConfig(({ command }) => ({
       'lifo-adapter-next': path.resolve(__dirname, '../../packages/lifo-adapter-next/src/index.ts'),
       // A directory, so lifo-pkg-bun/bunx resolves to src/bunx.ts.
       'lifo-pkg-bun': path.resolve(__dirname, '../../packages/lifo-pkg-bun/src'),
+      // A directory, so lifo-pkg-nix/nix-shell resolves to src/nix-shell.ts.
+      'lifo-pkg-nix': path.resolve(__dirname, '../../packages/lifo-pkg-nix/src'),
     },
   },
 }));
