@@ -472,9 +472,13 @@ const CODE_NEXT_APP = `\
 <span class="code-fn">npm</span> run dev      <span class="code-comment"># next dev on :3000 (webpack); Next fetches</span>
                  <span class="code-comment"># SWC's WebAssembly build the first time</span>
 
-<span class="code-comment"># app/page.js        server component</span>
-<span class="code-comment"># app/counter.js     'use client': click it, then edit</span>
-<span class="code-comment">#                    and watch the count survive</span>
+<span class="code-comment"># app/page.js             server component</span>
+<span class="code-comment"># app/counter.js          'use client': click it, then edit</span>
+<span class="code-comment">#                         and watch the count survive</span>
+<span class="code-comment"># app/api/hello/route.js  route handler (server code);</span>
+<span class="code-comment"># app/api-demo.js         the page calls it with fetch()</span>
+
+<span class="code-fn">curl</span> -s localhost:3000/api/hello?name=you   <span class="code-comment"># from a second tab</span>
 
 <span class="code-fn">sed</span> -i <span class="code-string">'s/Next.js inside Lifo/Hello Next/'</span> app/page.js`;
 
