@@ -6,6 +6,7 @@ import { portBridgePlugin } from './src/vite-plugin-port-bridge';
 import { corsProxyPlugin } from './src/vite-plugin-cors-proxy';
 import { browsePlugin } from './src/vite-plugin-browse';
 import { firefoxPlugin } from './src/vite-plugin-firefox';
+import { bareQueryFlagsPlugin } from './src/vite-plugin-bare-query-flags';
 
 // LIFO_EMBED=1: served by the lifo.sh website's dev server, which proxies /playground/*
 // here (website/scripts/dev.mjs), so edits show up on the site live. Same base as the
@@ -16,7 +17,7 @@ const embedded = process.env.LIFO_EMBED === '1';
 
 export default defineConfig(({ command }) => ({
   base: command === 'build' || embedded ? '/playground/' : '/',
-  plugins: [react(), tailwindcss(), portBridgePlugin(), corsProxyPlugin(), browsePlugin(), firefoxPlugin()],
+  plugins: [bareQueryFlagsPlugin(), react(), tailwindcss(), portBridgePlugin(), corsProxyPlugin(), browsePlugin(), firefoxPlugin()],
   server: {
     port: embedded ? 5273 : 5173,
     ...(embedded && {
