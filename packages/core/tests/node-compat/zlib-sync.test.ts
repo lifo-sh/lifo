@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest';
 import * as hostZlib from 'node:zlib';
 import { inherits } from 'node:util';
 import * as zlib from '../../src/node-compat/zlib.js';
+import type { Transform } from '../../src/node-compat/stream.js';
 
 const text = 'Lifo box '.repeat(5000) + Array.from({ length: 2000 }, (_, i) => i.toString(36)).join(',');
 const bytes = new TextEncoder().encode(text);
@@ -75,5 +76,60 @@ describe('zlib classes', () => {
 		expect(inst._outBuffer).toBeInstanceOf(Uint8Array);
 		expect(inst._finishFlushFlag).toBe(zlib.constants.Z_FINISH);
 		expect(inst).toBeInstanceOf(zlib.Inflate as unknown as new () => object);
+	});
+});
+
+// The `compression` middleware (bundled in Next.js, used with Express) wraps each response in
+// createGzip() and calls its flush() after every chunk the server writes.
+describe('zlib streams from the create* functions', () => {
+	it('createGzip() is a Gzip whose flush() emits what it has so far', async () => {
+		const gz = zlib.createGzip();
+		expect(gz).toBeInstanceOf(zlib.Gzip);
+		const out: Uint8Array[] = [];
+		gz.on('data', (d) => void out.push(d as Uint8Array));
+		gz.write('<html><body>' + 'first chunk '.repeat(40));
+		expect(out.length).toBe(0); // deflate holds input until it has a block's worth
+		await new Promise<void>((resolve) => (gz as unknown as { flush(cb: () => void): void }).flush(resolve));
+		expect(out.length).toBeGreaterThan(0);
+		const ended = new Promise((r) => gz.on('end', r));
+		gz.end(' and the rest</body></html>');
+		await ended;
+		expect(hostZlib.gunzipSync(Buffer.concat(out)).toString()).toBe('<html><body>' + 'first chunk '.repeat(40) + ' and the rest</body></html>');
+	});
+
+	// Next.js streams a page in a dozen small chunks, and `compression` flushes after each one;
+	// held until the end, as ServerResponse holds them.
+	it('stays a valid stream through many flushes, for text and incompressible data', async () => {
+		const makers: [string, (i: number) => Buffer][] = [
+			['text', (i) => Buffer.from(('<div class="row-' + i + '">' + 'lorem ipsum '.repeat(i * 7 + 3) + '</div>').slice(0, 40 + ((i * 397) % 1600)))],
+			['random', (i) => Buffer.from(Array.from({ length: 9 + ((i * 397) % 1600) }, (_, j) => (j * 2654435761 + i * 40503) >>> 24))],
+		];
+		for (const [label, make] of makers) {
+			const gz = zlib.createGzip() as unknown as Transform & { flush(): void };
+			const held: Uint8Array[] = [];
+			gz.on('data', (d) => void held.push(d as Uint8Array));
+			const parts: Buffer[] = [];
+			for (let i = 0; i < 40; i++) {
+				const p = make(i);
+				parts.push(p);
+				gz.write(p);
+				gz.flush();
+			}
+			const ended = new Promise((r) => gz.on('end', r));
+			gz.end();
+			await ended;
+			expect(hostZlib.gunzipSync(Buffer.concat(held)).equals(Buffer.concat(parts)), label).toBe(true);
+		}
+	});
+
+	it('createDeflate() and createDeflateRaw() are the classes too', () => {
+		expect(zlib.createDeflate()).toBeInstanceOf(zlib.Deflate);
+		expect(zlib.createDeflateRaw()).toBeInstanceOf(zlib.DeflateRaw);
+	});
+
+	it('decompressors take flush() and params() too', async () => {
+		const gunzip = zlib.createGunzip() as unknown as { flush(cb: () => void): void; params(l: number, s: number, cb: () => void): void };
+		await new Promise<void>((r) => gunzip.flush(r));
+		await new Promise<void>((r) => gunzip.params(1, 0, r));
 	});
 });
