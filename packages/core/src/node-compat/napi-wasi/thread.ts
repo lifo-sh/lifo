@@ -25,9 +25,12 @@
 export function napiWasiThread(): void {
 	'use strict';
 	var g = globalThis;
-	var isNode =
-		typeof process === 'object' && process !== null && !!process.versions && !!process.versions.node &&
-		typeof require === 'function';
+	// This function runs from its source text (NAPI_WASI_THREAD_SOURCE), so it gets whatever the
+	// app's bundler made of it: Next.js (Turbopack, webpack) rewrites a free `process` into an
+	// import of its polyfill, which doesn't exist in the thread ("…process.js… is not defined").
+	// Property access on globalThis is left alone, and Node is checked before `require` is touched.
+	var hostProcess = (g as unknown as { process?: { versions?: { node?: string } } }).process;
+	var isNode = !!(hostProcess && hostProcess.versions && hostProcess.versions.node) && typeof require === 'function';
 	var wt = isNode ? require('node:worker_threads') : null;
 	var port = wt ? wt.parentPort : null;
 	// The thread's own way to message the main thread, kept before the worker script replaces
@@ -342,8 +345,8 @@ export function napiWasiThread(): void {
 				platform: 'linux',
 				arch: 'wasm32',
 				pid: 1,
-				versions: isNode ? process.versions : { node: init.nodeVersion },
-				version: 'v' + (isNode ? process.versions.node : init.nodeVersion),
+				versions: isNode ? hostProcess!.versions : { node: init.nodeVersion },
+				version: 'v' + (isNode ? hostProcess!.versions!.node : init.nodeVersion),
 				cwd: function () { return init.cwd || '/'; },
 				nextTick: function (fn) {
 					var args = Array.prototype.slice.call(arguments, 1);

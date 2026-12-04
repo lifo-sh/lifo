@@ -208,3 +208,18 @@ describe('a wasm addon the host cannot run', () => {
 		expect(err.text).toBe('');
 	});
 });
+
+describe('napi-wasi thread source', () => {
+	it('names no free `process`, so an app bundler (Next.js) leaves it working in the thread', async () => {
+		const { NAPI_WASI_THREAD_SOURCE } = await import('../../src/node-compat/napi-wasi/thread.js');
+		const { tokenizer } = await import('acorn');
+		// Turbopack and webpack rewrite a free `process` into an import of their polyfill, which
+		// isn't defined inside the thread. Property access (globalThis.process, x.process) and
+		// object keys (`process: {`) are left alone.
+		const tokens = [...tokenizer(NAPI_WASI_THREAD_SOURCE, { ecmaVersion: 'latest' })];
+		const free = tokens.filter((t, i) =>
+			t.type.label === 'name' && t.value === 'process' &&
+			tokens[i - 1]?.type.label !== '.' && tokens[i + 1]?.type.label !== ':');
+		expect(free.map((t) => NAPI_WASI_THREAD_SOURCE.slice(t.start - 30, t.end + 30))).toEqual([]);
+	});
+});
