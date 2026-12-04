@@ -537,9 +537,12 @@ export class Transform extends Duplex {
         this._flush((err, data) => {
           if (err) { this.emit('error', err); return; }
           if (data !== null && data !== undefined) this.push(data);
-          this.push(null); // close the readable side → 'end'
+          // The writable side is done: 'finish' before the readable side ends, as in Node.
+          // Ending first ran everything downstream (a pipe's destination finishing, the
+          // callback of pipeline()) ahead of this stream's own 'finish'.
           this.emit('finish');
           if (done) done();
+          this.push(null); // close the readable side → 'end'
         });
       } catch (err) {
         this.emit('error', err);
