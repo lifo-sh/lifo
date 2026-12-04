@@ -1,0 +1,17 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="about-1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3d4a"/><stop offset="1" stop-color="#121318"/></linearGradient>
+    <linearGradient id="about-2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.14"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="about-3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset=".25" stop-color="#fff" stop-opacity="0"/><stop offset=".8" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.25"/></linearGradient>
+    <filter id="about-4" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy=".5" stdDeviation=".45" flood-color="#000" flood-opacity=".28"/>
+      <feDropShadow dx="0" dy="1.6" stdDeviation="1.6" flood-color="#000" flood-opacity=".22"/>
+    </filter>
+    <clipPath id="about-5"><path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z"/></clipPath>
+  </defs>
+  <path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z" fill="url(#about-1)" filter="url(#about-4)"/>
+  <g clip-path="url(#about-5)">
+  <path d="M19.5 24.5l9 8-9 8" fill="none" stroke="#a7f070" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="31" y="37.4" width="14" height="4.4" rx="1.8" fill="#a7f070"/><path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z" fill="url(#about-2)"/></g>
+  <path d="M21.064 5.85H42.936C53.106 5.85 57.4 10.143999999999998 57.4 20.314V42.186C57.4 52.356 53.106 56.65 42.936 56.65H21.064C10.893999999999998 56.65 6.6 52.356 6.6 42.186V20.314C6.6 10.143999999999998 10.893999999999998 5.85 21.064 5.85Z" fill="none" stroke="url(#about-3)" stroke-width=".7"/>
+</svg>

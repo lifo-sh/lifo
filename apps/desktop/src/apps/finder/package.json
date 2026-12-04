@@ -1,0 +1,23 @@
+{
+  "name": "@lifo-sh/desktop-app-finder",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Browse the box's files: folders, icons and lists, the Trash.",
+  "type": "module",
+  "lifo": {
+    "app": {
+      "id": "finder",
+      "name": "Finder",
+      "icon": "icon.svg",
+      "entry": "FinderApp.ts",
+      "window": {
+        "width": 860,
+        "height": 520,
+        "minWidth": 480,
+        "minHeight": 280,
+        "chrome": "unified"
+      },
+      "launchAtStartup": true
+    }
+  }
+}

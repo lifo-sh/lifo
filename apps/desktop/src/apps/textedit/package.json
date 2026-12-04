@@ -1,0 +1,47 @@
+{
+  "name": "@lifo-sh/desktop-app-textedit",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Edit text files.",
+  "type": "module",
+  "lifo": {
+    "app": {
+      "id": "textedit",
+      "name": "TextEdit",
+      "icon": "icon.svg",
+      "entry": "TextEditApp.ts",
+      "window": {
+        "width": 680,
+        "height": 480,
+        "minWidth": 320,
+        "minHeight": 200
+      },
+      "opens": {
+        "extensions": [
+          ".txt",
+          ".md",
+          ".json",
+          ".js",
+          ".mjs",
+          ".cjs",
+          ".ts",
+          ".tsx",
+          ".jsx",
+          ".css",
+          ".html",
+          ".py",
+          ".sh",
+          ".yml",
+          ".yaml",
+          ".toml",
+          ".env",
+          ".csv",
+          ".xml",
+          ".svg",
+          ".liforc",
+          ".bashrc"
+        ]
+      }
+    }
+  }
+}

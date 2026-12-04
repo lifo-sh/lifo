@@ -5,7 +5,7 @@
 // changed on disk (by a Terminal, say) reload when you haven't edited them.
 
 import type * as Monaco from 'monaco-editor';
-import type { AppDefinition, AppContext, AppInstance, MenuCategory } from '../../types';
+import type { AppContext, AppInstance, MenuCategory } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
 import { APP_ICONS, GLYPHS, fileGlyphColor } from '../../icons';
 import { h, svg, showContextMenu, choiceDialog, promptDialog, type MenuEntry } from '../../core/ui';
@@ -511,14 +511,7 @@ class CodeInstance implements AppInstance {
   }
 }
 
-export const codeDefinition: AppDefinition = {
-  id: 'code',
-  name: 'Code',
-  icon: APP_ICONS.code,
-  chrome: 'unified',
-  singleton: true,
-  extensions: ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.json', '.css', '.scss', '.html', '.vue', '.svelte', '.py', '.sh', '.yml', '.yaml', '.toml', '.sql', '.xml', '.env'],
-  size: { width: 960, height: 620 },
-  minSize: { width: 480, height: 280 },
-  createInstance: (ctx, arg) => new CodeInstance(ctx, arg),
-};
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  return new CodeInstance(ctx, arg);
+}

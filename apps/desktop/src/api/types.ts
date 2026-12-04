@@ -40,6 +40,11 @@ export interface AppInfo {
   hidden: boolean;
   /** Shipped with the desktop (can't be unregistered or replaced). */
   builtin: boolean;
+  /** builtin: bundled with the desktop; installed: a package in the box; session: added with apps.register. */
+  source: 'builtin' | 'installed' | 'session';
+  /** The npm package it comes from, and its version (null for session apps). */
+  package: string | null;
+  version: string | null;
   pinned: boolean;
   /** Opens when the desktop starts (System Settings > Login Items). */
   launchAtStartup: boolean;
@@ -235,6 +240,13 @@ export interface DesktopAPI {
     quit(appId: string, opts?: { force?: boolean }): Promise<boolean>;
     /** Open the app when the desktop starts, or not. Remembered in this browser. */
     setLaunchAtStartup(appId: string, on: boolean): AppInfo;
+    /**
+     * Install an app package: an npm package name ("lifo-app-clock", "@me/app@1.2.0") or a folder
+     * in the box with a package.json whose lifo.app is its manifest. Lasts across reloads.
+     */
+    install(spec: string): Promise<AppInfo>;
+    /** Remove an installed app (its package, commands and /Applications entry) or a session app. */
+    uninstall(appId: string): Promise<boolean>;
   };
 
   /**

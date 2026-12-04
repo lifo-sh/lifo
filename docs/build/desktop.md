@@ -77,10 +77,17 @@ first time Code opens; there are no language services, so no IntelliSense or typ
 ## Activity Monitor
 
 Activity Monitor opens on **Apps**: every running app with its windows, frontmost first, each
-with its title, id (`w3`), state and size, and **Show** and **Close** buttons (Quit on the app's
-row closes all its windows). It follows the desktop's window events, so a window shows up as
-soon as it opens. **Processes**, **Servers** and **Memory** are the box's side.
+with its title, id (`w3`), state and size. It follows the desktop's window events, so a window
+shows up as soon as it opens. **Processes**, **Servers** and **Memory** are the box's side, and
 `desktop open activity processes` opens a view directly.
+
+As on a Mac, the toolbar's **Stop** (the octagon) and **Inspect** (the ⓘ) act on the selected row:
+Stop quits an app, closes a window or ends a process, after asking (Quit, or Force Quit, which
+skips an app's "save changes?"), and Inspect shows its details (an app's package, bundle, file
+types, URL schemes and commands; a process's command, folder and parent). Click a row to select
+it, or use the arrow keys; double-click or Enter brings an app or window to the front, inspects a
+process, or opens a server in Browser; right-click for Show, Quit, Force Quit and Inspect; Delete
+stops, ⌘I inspects.
 
 ## Selecting icons
 
@@ -120,7 +127,7 @@ On phones and narrow windows (compact mode) every window fills the work area and
 
 | Command | What it does |
 |---|---|
-| `desktop apps [--all]` | Apps you can open. `--all` adds hidden ones (About This Box, Panel). |
+| `desktop apps [--all]` | Apps you can open, with where each comes from (built in, installed package and version, or this session). `--all` adds hidden ones (About This Box, Panel). |
 | `desktop open <app\|path\|url> [arg]` | Open an app, with an optional argument; a file or folder; or a URL. |
 | `desktop windows [--app <id>]` | Open windows, frontmost first. Alias `ls`. |
 | `desktop focus <win>` | Bring a window to the front (un-minimizing it). |
@@ -138,6 +145,8 @@ On phones and narrow windows (compact mode) every window fills the work area and
 | `desktop notify [--title <t>] [--timeout <s>] <text>` | Show a notification. `--timeout 0` keeps it until it's closed. |
 | `desktop dock` | Apps pinned to the Dock, in order. |
 | `desktop dock pin <app> [position]` / `unpin <app>` | Change the Dock for this session. |
+| `desktop install <npm-package\|folder>` | Install an app package (see [Build a desktop app](#build-a-desktop-app)). |
+| `desktop uninstall <app>` | Remove an installed app, or one you registered. |
 | `desktop register <id> --url <url> \| --html-file <file>` | Add an app for this session (see below). |
 | `desktop unregister <id>` | Remove an app you registered. |
 | `desktop events [--json] [kind...]` | Print desktop events as they happen until Ctrl+C. |
@@ -245,6 +254,8 @@ interface DesktopAPI {
     unregister(appId): Promise<boolean>;
     quit(appId, { force? }?): Promise<boolean>;
     setLaunchAtStartup(appId, on): AppInfo;           // a login item (remembered)
+    install(spec): Promise<AppInfo>;                  // an npm package name or a folder in the box
+    uninstall(appId): Promise<boolean>;
   };
 
   open(target, arg?): Promise<WindowInfo>;
@@ -269,6 +280,7 @@ interface WindowInfo {
 interface AppInfo {
   id: string; name: string; extensions: string[];
   singleton: boolean; hidden: boolean; builtin: boolean; pinned: boolean;
+  source: 'builtin' | 'installed' | 'session'; package: string | null; version: string | null;
   launchAtStartup: boolean; windows: number;
 }
 ```
@@ -352,6 +364,19 @@ desktop open blog
 Registered apps last until the page reloads. For a window that isn't an app (a report, a
 preview), `desktop.windows.create({ title, html })` opens one directly.
 
+## Build a desktop app
+
+Every app on the desktop is a package, the system apps included: a `package.json` whose
+`lifo.app` field is the app's manifest, an icon and one ES module. Install one with
+`desktop install <npm-package|folder>` (or `desktop.apps.install()`) and remove it with
+`desktop uninstall <app>`; it lives in the box as `/Applications/<Name>.app`, next to links to
+the system apps in `/System/Applications`, and Finder, the Dock and Spotlight show it at once.
+
+[Lifo Desktop apps](desktop-apps.md) has the rest: how the desktop loads apps (with a diagram),
+the manifest, the entry module and what an app gets, commands, file types and URL schemes,
+building, publishing and installing from npm, a walkthrough with `lifo-app-clock`, and what an
+installed app can do.
+
 ## Firefox
 
 The Firefox app is a real Firefox (Gecko compiled to WebAssembly) in a window, the same engine as
@@ -383,8 +408,11 @@ Firefox needs three things. When one is missing, the window says which and how t
 
 ## Limits
 
-- Apps and Dock changes made through the API last for the session; a reload starts from the
-  built-in apps.
+- Apps added with `apps.register()` / `desktop register`, and Dock changes made through the API,
+  last for the session; installed app packages stay.
+- An app's entry is one ES module: relative imports inside a package aren't resolved, so bundle
+  an app that has more than one file of code. `desktop install` takes npm packages and folders,
+  not URLs.
 - Coordinates are page pixels, not physical screen pixels, and compact mode ignores moves.
 - `window:move` and `window:resize` fire when an interaction ends, not on every frame of a drag.
 - The API is on the page (same origin only). There is no cross-origin bridge.

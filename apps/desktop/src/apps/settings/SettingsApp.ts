@@ -2,9 +2,9 @@
 // keyboard shortcuts, and about this box.
 // Changes apply immediately and are remembered in this browser.
 
-import type { AppDefinition, AppContext, AppInstance } from '../../types';
+import type { AppContext, AppInstance } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
-import { APP_ICONS, GLYPHS, LIFO_MARK } from '../../icons';
+import { GLYPHS, LIFO_MARK } from '../../icons';
 import { h } from '../../core/ui';
 import { WALLPAPERS, type Appearance } from '../../core/settings';
 import { formatBytes, formatDuration } from '../../core/box';
@@ -184,13 +184,7 @@ class SettingsInstance implements AppInstance {
   }
 }
 
-export const settingsDefinition: AppDefinition = {
-  id: 'settings',
-  name: 'System Settings',
-  icon: APP_ICONS.settings,
-  chrome: 'unified',
-  singleton: true,
-  size: { width: 720, height: 500 },
-  minSize: { width: 560, height: 360 },
-  createInstance: (ctx, arg) => new SettingsInstance(ctx, arg),
-};
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  return new SettingsInstance(ctx, arg);
+}

@@ -1,0 +1,28 @@
+{
+  "name": "@lifo-sh/desktop-app-browser",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Servers running in the box (localhost ports) and HTML files.",
+  "type": "module",
+  "lifo": {
+    "app": {
+      "id": "browser",
+      "name": "Browser",
+      "icon": "icon.svg",
+      "entry": "BrowserApp.ts",
+      "window": {
+        "width": 900,
+        "height": 600,
+        "minWidth": 420,
+        "minHeight": 300,
+        "chrome": "unified"
+      },
+      "opens": {
+        "extensions": [
+          ".html",
+          ".htm"
+        ]
+      }
+    }
+  }
+}

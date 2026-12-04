@@ -1,0 +1,24 @@
+{
+  "name": "lifo-app-clock",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A clock for Lifo Desktop: an example of a desktop app package.",
+  "license": "MIT",
+  "type": "module",
+  "files": ["app.js", "clock.js", "icon.svg"],
+  "keywords": ["lifo-app", "lifo-desktop"],
+  "lifo": {
+    "app": {
+      "id": "clock",
+      "name": "Clock",
+      "icon": "icon.svg",
+      "entry": "app.js",
+      "window": { "width": 300, "height": 340, "minWidth": 220, "minHeight": 260, "singleton": true },
+      "opens": { "schemes": ["clock"] },
+      "dock": true
+    },
+    "commands": {
+      "clock": "clock.js"
+    }
+  }
+}

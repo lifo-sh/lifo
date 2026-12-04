@@ -22,17 +22,17 @@ import { Settings, WALLPAPERS } from './core/settings';
 import { installShortcuts } from './core/shortcuts';
 import { h, download, pickFile, confirmDialog, infoDialog, type MenuEntry } from './core/ui';
 import { LIFO_MARK } from './icons';
-import { registerBuiltinApps, PINNED } from './apps/index';
+import { PINNED, BUNDLED_APPS, SYSTEM_ORDER, SYSTEM_VERSION, provideSystemModules, registerInternalApps, systemBundleFiles } from './apps/index';
+import { AppPackages } from './core/packages';
+import { createLifoCommand } from '@lifo-sh/core';
 import { newTerminalTab, runInTerminal } from './apps/terminal/TerminalApp';
 import { ExampleRegistry } from './examples/registry';
 import { ExampleRunner } from './examples/runner';
 import type { AppContext, MenuCategory } from './types';
-import { finderDefinition } from './apps/finder/FinderApp';
-import { FirefoxInstance } from './apps/firefox/FirefoxApp';
 import { firefoxSupport } from './apps/firefox/support';
 import { Notifications } from './core/Notifications';
 import { createDesktopAPI, createDesktopCommand, appFromSpec, createPanel, type DesktopAPI, type MenuItemSpec } from './api';
-import { createFirefoxBrowserCommand } from 'lifo-pkg-agent/firefox';
+import { contentInstance } from './api/webapp';
 
 let esbuildWarm: Promise<void> | null = null;
 
@@ -69,7 +69,8 @@ async function boot() {
 
   const bus = new EventBus();
   const registry = new AppRegistry();
-  registerBuiltinApps(registry);
+  /** The Dock's pinned apps; the API pins and unpins in place. */
+  const pinned = [...PINNED];
   const files = new FileOps(box, bus);
   const overlay = h('div', { id: 'lf-overlay' });
 
@@ -99,8 +100,38 @@ async function boot() {
       return registry.launch(appId, ctx, arg);
     },
   };
-  /** The Dock's pinned apps; the API pins and unpins in place. */
-  const pinned = [...PINNED];
+  // Apps are packages in the box (src/core/packages.ts): the system apps in /System/Applications,
+  // installed ones in /Applications, all loaded the same way.
+  const packages = new AppPackages({
+    vfs: box.vfs,
+    registry,
+    bus,
+    pinned,
+    importModule: async (source) => {
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      try {
+        return await import(/* @vite-ignore */ url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    },
+    fileUrl: (bytes, type) => URL.createObjectURL(new Blob([bytes as BlobPart], { type })),
+    run: (line, cwd) => box.sandbox.commands.run(line, { cwd }).then((r) => ({ exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr })),
+    registerCommand: (name, file) => box.registry.register(name, createLifoCommand(file, box.vfs)),
+    registerCommandImpl: (name, command) => box.registry.register(name, command),
+    hasCommand: (name) => box.registry.has(name),
+    unregisterCommand: (name) => box.registry.unregister(name),
+    context: () => ctx,
+    quit: (id) => wm.quitApp(id, true),
+    contentInstance,
+  });
+  // The system apps: their bundles in /System/Applications (written when they changed), loaded
+  // from there like any app, before the Dock draws.
+  provideSystemModules();
+  registerInternalApps(registry);
+  await packages.materializeSystem(BUNDLED_APPS.map(systemBundleFiles), SYSTEM_VERSION, (url) => fetch(url).then((r) => r.arrayBuffer()).then((b) => new Uint8Array(b)));
+  for (const def of await packages.loadSystem(SYSTEM_ORDER)) registry.register(def, { builtin: true });
+
   /** Menus added through the API, shown after the focused app's menus. */
   const extraMenus: MenuCategory[] = [];
 
@@ -110,7 +141,7 @@ async function boot() {
   const menuModel = (): MenuModel => {
     const focused = wm.getFocusedWindow();
     const appId = focused?.state.appId ?? 'finder';
-    const def = registry.get(appId) ?? finderDefinition;
+    const def = registry.get(appId) ?? registry.get('finder')!;
     const appMenus: MenuCategory[] = focused?.appInstance?.getMenus?.() ?? (focused ? [] : desktopFinderMenus());
     return {
       lifo: lifoMenu(),
@@ -376,6 +407,7 @@ async function boot() {
     },
     theme: () => settings.theme(),
     screen: () => ({ width: window.innerWidth, height: window.innerHeight }),
+    packages,
     startup: {
       get: (def) => settings.opensAtLogin(def.id, !!def.launchAtStartup),
       set: (id, on) => settings.setOpensAtLogin(id, on),
@@ -384,7 +416,7 @@ async function boot() {
   });
 
   box.registry.register('desktop', createDesktopCommand(() => api));
-  if (!box.registry.has('browser')) box.registry.register('browser', firefoxBrowserCommand(wm, ctx));
+  for (const def of registry.getAll()) if (def.source === 'builtin') packages.registerCommands(def);
 
   // For host pages (same origin) and agents driving the browser: window.lifo.desktop, plus an
   // event once it's there. Not over postMessage: any page that frames the desktop could drive it.
@@ -398,49 +430,19 @@ async function boot() {
   splash.classList.add('fade-out');
   setTimeout(() => splash.remove(), 500);
 
+  // The apps in /Applications, and the ones installed into the box (before the login items, so
+  // an installed app can open at startup too); then watch for npm installs from a Terminal.
+  const found = await packages.scan().catch((e) => ({ errors: [String(e)] }));
+  for (const err of found.errors) console.warn('[desktop] an installed app could not load:', err);
+  packages.watch();
+  w.__lifoDesktop = { ...(w.__lifoDesktop as object), packages };
+
   // Login items: the apps that open at startup, in registry order (Finder first, so the last
   // one, Examples by default, is in front).
   for (const def of registry.getAll()) {
     if (settings.opensAtLogin(def.id, !!def.launchAtStartup)) registry.launch(def.id, ctx);
   }
   window.dispatchEvent(new CustomEvent('lifo:desktop-ready', { detail: api }));
-}
-
-type BrowserFrameLike = NonNullable<ReturnType<Parameters<typeof createFirefoxBrowserCommand>[0]>>;
-
-/** A frame that only answers `browser help` (before any Firefox window exists). */
-const HELP_ONLY: BrowserFrameLike = {
-  ready: Promise.resolve(),
-  isReady: true,
-  error: null,
-  call: () => Promise.reject(new Error('Firefox is not open')),
-  info: () => Promise.reject(new Error('Firefox is not open')),
-  waitForLoad: () => Promise.reject(new Error('Firefox is not open')),
-  restart: () => Promise.reject(new Error('Firefox is not open')),
-};
-
-/**
- * `browser` (lifo-pkg-agent's verbs: open, text, state, click, type, …) driving the desktop's
- * Firefox window, opening one when there's none. When Firefox can't run here it says why.
- */
-function firefoxBrowserCommand(wm: WindowManager, ctx: AppContext) {
-  let current: BrowserFrameLike | null = null;
-  const inner = createFirefoxBrowserCommand(() => current, {
-    describe: "Firefox (Gecko in WebAssembly), in the desktop's Firefox window",
-    intro: "\x1b[1mbrowser\x1b[0m drives the desktop's Firefox window (and opens it when it isn't).",
-  });
-  const firefox = () => wm.getWindowsByApp('firefox')[0]?.appInstance as FirefoxInstance | undefined;
-  return async (cmd: Parameters<typeof inner>[0]) => {
-    const sub = cmd.args[0] ?? 'help';
-    let inst = firefox();
-    if (!inst && !['help', '--help', '-h'].includes(sub)) {
-      ctx.launch('firefox');
-      inst = firefox();
-    }
-    if (inst) await inst.started;
-    current = inst?.frame ?? (inst?.unavailable ? { ...HELP_ONLY, error: inst.unavailable } : inst ? null : HELP_ONLY);
-    return inner(cmd);
-  };
 }
 
 boot().catch((e) => {

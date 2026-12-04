@@ -1,0 +1,23 @@
+{
+  "name": "@lifo-sh/desktop-app-settings",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Appearance, wallpaper, the Dock, login items and keyboard shortcuts.",
+  "type": "module",
+  "lifo": {
+    "app": {
+      "id": "settings",
+      "name": "System Settings",
+      "icon": "icon.svg",
+      "entry": "SettingsApp.ts",
+      "window": {
+        "width": 720,
+        "height": 500,
+        "minWidth": 560,
+        "minHeight": 360,
+        "chrome": "unified",
+        "singleton": true
+      }
+    }
+  }
+}

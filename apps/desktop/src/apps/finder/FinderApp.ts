@@ -2,9 +2,9 @@
 // in the folder, drag and drop to move files (or onto the Dock's Trash), right-click menus, and
 // the Trash with Put Back. It updates live as files change, from any app or Terminal.
 
-import type { AppDefinition, AppContext, AppInstance, MenuCategory } from '../../types';
+import type { AppContext, AppInstance, MenuCategory } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
-import { APP_ICONS, FOLDER_ICON, DISK_ICON, GLYPHS, fileIcon, trashIcon } from '../../icons';
+import { FOLDER_ICON, DISK_ICON, GLYPHS, fileIcon, trashIcon } from '../../icons';
 import { h, svg, showContextMenu, promptDialog, type MenuEntry } from '../../core/ui';
 import { HOME, TRASH, basename, dirname, joinPath, formatBytes } from '../../core/box';
 import { DRAG_MIME } from '../../core/Dock';
@@ -25,6 +25,7 @@ const PLACES = [
   { label: 'Documents', path: `${HOME}/Documents`, glyph: GLYPHS.doc },
   { label: 'Downloads', path: `${HOME}/Downloads`, glyph: GLYPHS.download },
   { label: 'Projects', path: `${HOME}/Projects`, glyph: GLYPHS.code },
+  { label: 'Applications', path: '/Applications', glyph: GLYPHS.grid },
 ];
 const LOCATIONS = [
   { label: 'Lifo HD', path: '/', glyph: GLYPHS.drive },
@@ -190,7 +191,7 @@ class FinderInstance implements AppInstance {
       this.entries = vfs
         .readdirStat(this.path)
         .filter((e) => !(this.path === '/' && (e.name === 'proc' || e.name === 'dev')))
-        .map((e) => ({ name: e.name, path: joinPath(this.path, e.name), dir: e.type === 'directory', size: e.size, mtime: e.mtime }))
+        .map((e) => ({ name: e.name, path: joinPath(this.path, e.name), dir: e.type === 'directory' || (e.type === 'symlink' && this.isDir(joinPath(this.path, e.name))), size: e.size, mtime: e.mtime }))
         .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, undefined, { numeric: true }) : a.dir ? -1 : 1));
     } catch {
       this.entries = [];
@@ -242,11 +243,31 @@ class FinderInstance implements AppInstance {
     status.textContent = `${list.length} item${list.length === 1 ? '' : 's'}${sel ? `, ${sel} selected` : ''}`;
   }
 
+  private isDir(path: string): boolean {
+    try {
+      return this.ctx.box.vfs.stat(path).type === 'directory';
+    } catch {
+      return false;
+    }
+  }
+
+  /** An app bundle (an /Applications entry, or any folder named X.app with a lifo.app manifest): its app's id. */
+  private appIdOf(e: Entry): string | null {
+    if (!e.dir || !e.name.endsWith('.app')) return null;
+    try {
+      const id = JSON.parse(this.ctx.box.vfs.readFileString(`${e.path}/package.json`))?.lifo?.app?.id;
+      return typeof id === 'string' && this.ctx.appRegistry.get(id) ? id : null;
+    } catch {
+      return null;
+    }
+  }
+
   private iconFor(e: Entry): string {
     if (e.path === '/') return DISK_ICON;
     if (e.path === TRASH) return trashIcon(this.ctx.files.trashCount() > 0);
+    const app = this.appIdOf(e);
+    if (app) return this.ctx.appRegistry.get(app)!.icon;
     if (e.dir) return FOLDER_ICON;
-    if (/\.(app)$/.test(e.name)) return APP_ICONS.about;
     return fileIcon(e.name);
   }
 
@@ -269,7 +290,7 @@ class FinderInstance implements AppInstance {
     const table = h('div', { class: 'lf-list' }, h('div', { class: 'lf-list-head' }, h('span', {}, 'Name'), h('span', {}, 'Date Modified'), h('span', {}, 'Size'), h('span', {}, 'Kind')));
     const bodyEl = h('div', { class: 'lf-list-body' });
     for (const e of list) {
-      const kind = e.dir ? 'Folder' : e.name.includes('.') ? `${e.name.split('.').pop()!.toUpperCase()} file` : 'Document';
+      const kind = this.appIdOf(e) ? 'Application' : e.dir ? 'Folder' : e.name.includes('.') ? `${e.name.split('.').pop()!.toUpperCase()} file` : 'Document';
       const el = h(
         'div',
         { class: `lf-list-row${this.selection.has(e.path) ? ' selected' : ''}`, 'data-path': e.path, draggable: 'true' },
@@ -345,7 +366,9 @@ class FinderInstance implements AppInstance {
   }
 
   private openEntry(e: Entry): void {
-    if (e.dir) this.navigate(e.path);
+    const app = this.appIdOf(e);
+    if (app) this.ctx.launch(app);
+    else if (e.dir) this.navigate(e.path);
     else this.ctx.open(e.path);
   }
 
@@ -391,6 +414,19 @@ class FinderInstance implements AppInstance {
         { label: 'Get Info', action: () => files.getInfo(e.path) },
         { separator: true, label: '' },
         { label: 'Empty Trash', action: () => void files.emptyTrash() },
+      ];
+    }
+    const app = this.appIdOf(e);
+    if (app) {
+      const def = this.ctx.appRegistry.get(app)!;
+      return [
+        { label: 'Open', action: () => this.ctx.launch(app) },
+        { label: 'Show Package Contents', action: () => this.navigate(e.path) },
+        { label: 'Get Info', action: () => files.getInfo(e.path) },
+        { separator: true, label: '' },
+        def.source === 'installed'
+          ? { label: `Uninstall ${def.name}`, action: () => void this.ctx.desktop.apps.uninstall(app) }
+          : { label: 'Comes with Lifo Desktop', disabled: true },
       ];
     }
     const openWith = e.dir ? [] : this.ctx.appRegistry.appsForFile(e.path).map((a) => ({ label: a.name, action: () => this.ctx.launch(a.id, e.path) }));
@@ -478,13 +514,7 @@ class FinderInstance implements AppInstance {
   }
 }
 
-export const finderDefinition: AppDefinition = {
-  id: 'finder',
-  name: 'Finder',
-  icon: APP_ICONS.finder,
-  chrome: 'unified',
-  size: { width: 860, height: 520 },
-  minSize: { width: 480, height: 280 },
-  launchAtStartup: true,
-  createInstance: (ctx, arg) => new FinderInstance(ctx, arg),
-};
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  return new FinderInstance(ctx, arg);
+}
