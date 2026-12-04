@@ -48,6 +48,9 @@ importers:
       '@xterm/xterm':
         specifier: ^5.5.0
         version: 5.5.0
+      lifo-pkg-agent:
+        specifier: workspace:*
+        version: link:../../packages/lifo-pkg-agent
       lifo-pkg-git:
         specifier: workspace:*
         version: link:../../packages/lifo-pkg-git
@@ -70,6 +73,9 @@ importers:
       vite:
         specifier: ^6.0.0
         version: 6.4.1(@types/node@22.19.11)(jiti@2.6.1)(lightningcss@1.31.1)(tsx@4.21.0)
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.4(@types/node@22.19.11)(jiti@2.6.1)(lightningcss@1.31.1)(msw@2.14.6(@types/node@22.19.11)(typescript@5.9.3))(supports-color@8.1.1)(tsx@4.21.0)
 
   apps/playground:
     dependencies:

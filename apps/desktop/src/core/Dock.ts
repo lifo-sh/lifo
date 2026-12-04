@@ -18,6 +18,7 @@ interface DockDeps {
   registry: AppRegistry;
   settings: Settings;
   ctx: () => AppContext;
+  /** Pinned app ids, in order. Read on every render, so changing it in place (the API) and emitting dock:change is enough. */
   pinned: string[];
   trashCount: () => number;
   moveToTrash: (paths: string[]) => void;
@@ -45,7 +46,7 @@ export class Dock {
       return el?.querySelector('.lf-dock-icon')?.getBoundingClientRect() ?? null;
     };
 
-    for (const ev of ['window:open', 'window:close', 'window:minimize', 'window:restore', 'window:focus', 'trash:change'] as const) {
+    for (const ev of ['window:open', 'window:close', 'window:minimize', 'window:restore', 'window:focus', 'trash:change', 'dock:change', 'app:register', 'app:unregister'] as const) {
       d.bus.on(ev, (data) => {
         if (ev === 'window:open') this.launching.delete((data as { appId: string }).appId);
         this.render();

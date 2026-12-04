@@ -34,7 +34,7 @@ export class DesktopWindow {
     readonly state: WindowState,
     private host: WindowHost,
     readonly chrome: 'standard' | 'unified',
-    private minSize: { width: number; height: number },
+    readonly minSize: { width: number; height: number },
   ) {
     const traffic = h(
       'div',
@@ -44,7 +44,8 @@ export class DesktopWindow {
       this.trafficBtn('zoom', 'Zoom', () => host.zoom(state.id)),
     );
     this.contentEl = h('div', { class: 'lf-win-content' });
-    this.el = h('div', { class: `lf-win ${chrome}`, role: 'dialog', 'aria-label': state.title });
+    // data-window-id and data-app-id let tests and agents find a window in the DOM.
+    this.el = h('div', { class: `lf-win ${chrome}`, role: 'dialog', 'aria-label': state.title, 'data-window-id': state.id, 'data-app-id': state.appId });
 
     if (chrome === 'standard') {
       this.titleEl = h('div', { class: 'lf-win-title' }, state.title);
@@ -135,17 +136,40 @@ export class DesktopWindow {
   // ─── Zoom (green button): fill the desktop area, and back ───
 
   toggleZoom(): void {
-    if (this.state.maximized) {
-      this.state.maximized = false;
-      this.el.classList.remove('maximized');
-      this.setBounds(this.preZoom ?? this.host.area(), true);
-      this.preZoom = null;
-    } else {
-      this.preZoom = this.bounds();
-      this.state.maximized = true;
-      this.el.classList.add('maximized');
-      this.setBounds(this.host.area(), true);
-    }
+    if (this.state.maximized) this.unmaximize();
+    else this.maximize();
+  }
+
+  maximize(): void {
+    if (this.state.maximized) return;
+    this.preZoom = this.bounds();
+    this.state.maximized = true;
+    this.el.classList.add('maximized');
+    this.setBounds(this.host.area(), true);
+    this.host.boundsChanged(this);
+  }
+
+  unmaximize(): void {
+    if (!this.state.maximized) return;
+    this.state.maximized = false;
+    this.el.classList.remove('maximized');
+    this.setBounds(this.preZoom ?? this.host.area(), true);
+    this.preZoom = null;
+    this.host.boundsChanged(this);
+  }
+
+  /**
+   * Place the window at `r` (an API call or a snap). A maximized window stops being maximized;
+   * `maximized: true` marks the new bounds as maximized (snapping to the full area), with the
+   * current bounds kept to go back to.
+   */
+  place(r: Rect, opts: { animate?: boolean; maximized?: boolean } = {}): void {
+    const max = !!opts.maximized;
+    if (max && !this.state.maximized) this.preZoom = this.bounds();
+    if (!max) this.preZoom = null;
+    this.state.maximized = max;
+    this.el.classList.toggle('maximized', max);
+    this.setBounds(r, opts.animate);
     this.host.boundsChanged(this);
   }
 
@@ -217,6 +241,10 @@ export class DesktopWindow {
 
   private startDrag(e: PointerEvent): void {
     if (this.host.compact() || e.button !== 0) return;
+    // No native drag-and-drop or text selection from this press. Without this, once the window
+    // has moved off the press point, Chromium can start dragging whatever is under that point now
+    // (a file icon in a Finder window behind), which cancels the pointer and drops the window.
+    e.preventDefault();
     const start = { x: e.clientX, y: e.clientY };
     const orig = this.bounds();
     let moved = false;
@@ -243,8 +271,8 @@ export class DesktopWindow {
         }
       }
       const a = this.host.area();
-      const x = orig.x + dx;
-      const y = Math.max(a.y, orig.y + dy);
+      const x = Math.round(orig.x + dx);
+      const y = Math.round(Math.max(a.y, orig.y + dy));
       this.setBounds({ x, y, width: orig.width, height: orig.height });
       snap = null;
       if (ev.clientX <= a.x + 4) snap = { x: a.x, y: a.y, width: Math.round(a.width / 2), height: a.height };

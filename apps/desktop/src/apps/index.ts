@@ -3,15 +3,27 @@ import { finderDefinition } from './finder/FinderApp';
 import { terminalDefinition } from './terminal/TerminalApp';
 import { textEditDefinition } from './textedit/TextEditApp';
 import { browserDefinition } from './browser/BrowserApp';
+import { firefoxDefinition } from './firefox/FirefoxApp';
 import { activityDefinition } from './activity/ActivityApp';
 import { settingsDefinition } from './settings/SettingsApp';
 import { aboutDefinition } from './about/AboutApp';
+import { panelDefinition } from '../api/webapp';
 
-export const ALL_APPS = [finderDefinition, terminalDefinition, browserDefinition, textEditDefinition, activityDefinition, settingsDefinition, aboutDefinition];
+export const ALL_APPS = [
+  finderDefinition,
+  terminalDefinition,
+  browserDefinition,
+  firefoxDefinition,
+  textEditDefinition,
+  activityDefinition,
+  settingsDefinition,
+  aboutDefinition,
+  panelDefinition,
+];
 
-/** Dock order. */
-export const PINNED = ['finder', 'terminal', 'browser', 'textedit', 'activity', 'settings'];
+/** Dock order at startup (the API's dock.pin/unpin change it for the session). */
+export const PINNED = ['finder', 'terminal', 'browser', 'firefox', 'textedit', 'activity', 'settings'];
 
 export function registerBuiltinApps(registry: AppRegistry): void {
-  for (const app of ALL_APPS) registry.register(app);
+  for (const app of ALL_APPS) registry.register(app, { builtin: true });
 }

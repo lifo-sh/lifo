@@ -5,6 +5,7 @@ import type { AppRegistry } from './core/AppRegistry';
 import type { Settings } from './core/settings';
 import type { DesktopWindow } from './core/Window';
 import type { FileOps } from './core/files';
+import type { DesktopAPI } from './api/types';
 
 // ─── App Context ───
 
@@ -16,10 +17,12 @@ export interface AppContext {
   appRegistry: AppRegistry;
   settings: Settings;
   files: FileOps;
+  /** The public desktop API (window.lifo.desktop): windows, apps, notifications, events. */
+  desktop: DesktopAPI;
   /** Open a path with the right app (folders in Finder, files by extension). */
-  open(path: string): void;
-  /** Launch an app (a new window), optionally with a path or URL. */
-  launch(appId: string, arg?: string): void;
+  open(path: string): DesktopWindow | null;
+  /** Launch an app (a new window, or the open one for single-window apps), optionally with a path or URL. */
+  launch(appId: string, arg?: string): DesktopWindow | null;
 }
 
 // ─── App Definition ───
@@ -53,6 +56,11 @@ export interface AppInstance {
   mount(container: HTMLElement, win: DesktopWindow): void;
   unmount(): void;
   focus?(): void;
+  /**
+   * A single-window app was launched again while open, with an argument (a path, a URL, a pane):
+   * show it. Without this, the window is only focused.
+   */
+  openArg?(arg: string): void;
   getTitle(): string;
   /** App-specific menus, merged into the standard File/Edit/View/Window/Help. */
   getMenus?(): MenuCategory[];

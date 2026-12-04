@@ -37,7 +37,11 @@ class SettingsInstance implements AppInstance {
     this.render();
   }
 
-  /** Opened again with a pane (e.g. "Change Wallpaper…"). */
+  /** Launched again while open, with a pane (e.g. "Change Wallpaper…"). */
+  openArg(pane: string): void {
+    this.show(pane);
+  }
+
   show(pane: string): void {
     if (PANES.some((p) => p.id === pane)) {
       this.pane = pane as Pane;
@@ -171,7 +175,3 @@ export const settingsDefinition: AppDefinition = {
   minSize: { width: 560, height: 360 },
   createInstance: (ctx, arg) => new SettingsInstance(ctx, arg),
 };
-
-export function showSettingsPane(inst: AppInstance | null, pane: string): void {
-  if (inst instanceof SettingsInstance) inst.show(pane);
-}
