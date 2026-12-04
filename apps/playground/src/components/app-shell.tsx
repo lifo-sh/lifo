@@ -47,7 +47,7 @@ export function App() {
           <SheetTrigger className="flex items-center gap-2 text-tokyo-muted text-sm">
             <Menu className="size-4" />
             <LifoLogo className="size-5" />
-            <span className="font-semibold text-tokyo-fg-bright tracking-tight">lifo</span>
+            <span className="font-semibold text-tokyo-fg-bright tracking-tight">Lifo</span>
             <span className="text-tokyo-comment">Playground</span>
           </SheetTrigger>
           <SheetContent side="left" className="w-[240px] p-0 bg-tokyo-bg-dark border-tokyo-border">
