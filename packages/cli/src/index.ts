@@ -63,6 +63,7 @@ import {
 	createDefaultRegistry,
 	createLifoPkgCommand,
 	createNpmCommand,
+	createNpxCommand,
 	createPsCommand,
 	createTopCommand,
 	createKillCommand,
@@ -119,7 +120,7 @@ function createBoxTunnelAlias(registry: CommandRegistry): Command {
 }
 
 /**
- * git, vi, nano, less, python (with pip) and browser in every box this CLI starts. Core leaves
+ * git, vi, nano, less, python (with pip), bun (with bunx) and browser in every box this CLI starts. Core leaves
  * them out to stay small (they are `lifo install` packages); each loads the first time it runs.
  * `browser` drives a real Chromium on Lifo's Browser service with this login (or any CDP endpoint
  * in BROWSER_WS_ENDPOINT); Node has no DOMParser for the text browser, so there is no fallback.
@@ -134,6 +135,8 @@ const DEFAULT_PACKAGES: Record<string, () => Promise<{ default: Command }>> = {
 	python3: () => import('lifo-pkg-python') as Promise<{ default: Command }>,
 	pip: () => import('lifo-pkg-python/pip') as Promise<{ default: Command }>,
 	pip3: () => import('lifo-pkg-python/pip') as Promise<{ default: Command }>,
+	bun: () => import('lifo-pkg-bun') as Promise<{ default: Command }>,
+	bunx: () => import('lifo-pkg-bun/bunx') as Promise<{ default: Command }>,
 	browser: () => import('lifo-pkg-agent/chromium').then((m) => ({ default: m.createChromiumBrowserCommand() as unknown as Command })),
 };
 
@@ -439,6 +442,7 @@ async function runDaemon(
 		return result.exitCode;
 	};
 	registry.register('npm', createNpmCommand(registry, npmShellExecute));
+	registry.register('npx', createNpxCommand(registry, npmShellExecute));
 	registry.register('lifo', createLifoPkgCommand(registry, npmShellExecute, kernel));
 
 	await shell.sourceFile('/etc/profile');
@@ -629,6 +633,7 @@ async function runInteractive(opts: CliOptions): Promise<void> {
 		return result.exitCode;
 	};
 	registry.register('npm', createNpmCommand(registry, npmShellExecute));
+	registry.register('npx', createNpxCommand(registry, npmShellExecute));
 	registry.register('lifo', createLifoPkgCommand(registry, npmShellExecute, kernel));
 
 	await shell.sourceFile('/etc/profile');

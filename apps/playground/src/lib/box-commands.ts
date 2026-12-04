@@ -1,6 +1,6 @@
 // The commands every playground box has beyond core's own: git, the editors and pagers (nano,
-// vi/vim, less), cal, bc, man, fastfetch and Python, plus ffmpeg or orchd when an example asks
-// for them. Page shells (bootShell), boxes made with Sandbox.create and boxes in a
+// vi/vim, less), cal, bc, man, fastfetch, Python and bun, plus ffmpeg or orchd when an example
+// asks for them. Page shells (bootShell), boxes made with Sandbox.create and boxes in a
 // Web Worker (box.worker.ts) all register them from here, so a command that works in one
 // terminal works in every terminal of every example. Nothing here may touch the DOM: the worker
 // imports it too.
@@ -32,6 +32,9 @@ export function registerBoxCommands(register: (name: string, command: Command) =
   // CDN only when someone types `python3`.
   for (const name of ['python', 'python3']) register(name, lazy(async () => (await import('lifo-pkg-python')).default));
   for (const name of ['pip', 'pip3']) register(name, lazy(async () => (await import('lifo-pkg-python')).pip));
+  // bun and bunx (lifo-pkg-bun): Bun's CLI on the box's npm, npx and node.
+  register('bun', lazy(async () => (await import('lifo-pkg-bun')).default));
+  register('bunx', lazy(async () => (await import('lifo-pkg-bun/bunx')).default));
   if (pkgs.includes('ffmpeg')) register('ffmpeg', lazy(async () => (await import('lifo-pkg-ffmpeg')).default));
   if (pkgs.includes('orchd')) register('orchd', lazy(async () => (await import('orchd/lifo')).default));
 }

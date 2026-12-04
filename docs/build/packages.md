@@ -42,7 +42,8 @@ lifo remove ffmpeg
 `lifo install x` tries `lifo-pkg-x` first, then `x`. Published packages include `git`,
 `ffmpeg` (WebAssembly), `nano`, `vi`, `less`, `man`, `cal`, `bc` and `fastfetch`, plus
 [`python`](python.md) (CPython via Pyodide, with `pip`). `git`, `vi`, `nano`, `less` and
-`python` are already there in `lifo-sh` and in the boxes on lifo.sh.
+`python` are already there in `lifo-sh` and in the boxes on lifo.sh. `bun` (Bun's CLI on the
+box's npm and node, with `bunx`) is a package too, `lifo-pkg-bun`, included in `lifo-sh`.
 
 In your own boxes, register a package's command directly:
 
