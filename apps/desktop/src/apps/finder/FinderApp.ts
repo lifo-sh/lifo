@@ -8,6 +8,7 @@ import { APP_ICONS, FOLDER_ICON, DISK_ICON, GLYPHS, fileIcon, trashIcon } from '
 import { h, svg, showContextMenu, promptDialog, type MenuEntry } from '../../core/ui';
 import { HOME, TRASH, basename, dirname, joinPath, formatBytes } from '../../core/box';
 import { DRAG_MIME } from '../../core/Dock';
+import { installMarquee } from '../../core/marquee';
 
 type View = 'icons' | 'list';
 interface Entry {
@@ -94,8 +95,19 @@ class FinderInstance implements AppInstance {
     container.append(h('div', { class: 'lf-finder' }, sidebar, h('div', { class: 'lf-finder-main' }, toolbar, body, status)));
     this.els = { sidebar, title, body, status, backBtn, fwdBtn, viewBtns, search, trashBtn };
 
-    body.addEventListener('pointerdown', (e) => {
-      if (e.target === body || (e.target as HTMLElement).classList.contains('lf-grid') || (e.target as HTMLElement).classList.contains('lf-list-body')) this.select([]);
+    // Press on empty space and drag: a selection rectangle (a plain click clears the selection).
+    const empty = (e: Event) => e.target === body || (e.target as HTMLElement).classList.contains('lf-grid') || (e.target as HTMLElement).classList.contains('lf-list-body');
+    installMarquee({
+      container: body,
+      canStart: empty,
+      items: () =>
+        [...body.querySelectorAll<HTMLElement>('[data-path]')].map((el) => ({
+          key: el.dataset.path!,
+          els: el.classList.contains('lf-grid-item') ? [el.querySelector('.lf-grid-icon')!, el.querySelector('.lf-grid-name')!] : [el],
+        })),
+      selection: () => this.selection,
+      select: (paths) => this.select(paths),
+      onEnd: () => body.focus({ preventScroll: true }),
     });
     body.addEventListener('contextmenu', (e) => {
       if ((e.target as HTMLElement).closest('[data-path]')) return;
@@ -473,5 +485,6 @@ export const finderDefinition: AppDefinition = {
   chrome: 'unified',
   size: { width: 860, height: 520 },
   minSize: { width: 480, height: 280 },
+  launchAtStartup: true,
   createInstance: (ctx, arg) => new FinderInstance(ctx, arg),
 };

@@ -231,4 +231,14 @@ describe('DesktopAPI notify, dock, menu, events', () => {
     expect(f.api.events).toContain('window:move');
     expect(code(() => f.api.on('window:explode' as never, () => {}))).toBe('invalid');
   });
+
+  it('reports and changes which apps open at startup (login items)', () => {
+    expect(f.api.apps.get('finder')!.launchAtStartup).toBe(true);
+    expect(f.api.apps.get('terminal')!.launchAtStartup).toBe(false);
+    expect(f.api.apps.setLaunchAtStartup('finder', false).launchAtStartup).toBe(false);
+    expect(f.api.apps.setLaunchAtStartup('Terminal', true).launchAtStartup).toBe(true);
+    expect(f.api.apps.list().filter((a) => a.launchAtStartup).map((a) => a.id)).toEqual(['terminal']);
+    expect(() => f.api.apps.setLaunchAtStartup('nope', true)).toThrow(DesktopError);
+    expect(() => f.api.apps.setLaunchAtStartup('finder', 'yes' as unknown as boolean)).toThrow('true or false');
+  });
 });

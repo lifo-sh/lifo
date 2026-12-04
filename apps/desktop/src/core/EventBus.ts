@@ -24,6 +24,8 @@ export interface DesktopEvents {
   'notification:show': { id: string; title: string; body: string; appId?: string };
   'notification:click': { id: string };
   'notification:close': { id: string };
+  /** An example run started, changed state (starting, ready, stopped) or opened or closed a window. */
+  'example:change': { id: string; state: 'starting' | 'ready' | 'stopped'; port: number | null };
   'dock:change': {};
   'menu:update': {};
   'settings:change': {};

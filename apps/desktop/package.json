@@ -19,7 +19,8 @@
     "lifo-pkg-less": "workspace:*",
     "lifo-pkg-nano": "workspace:*",
     "lifo-pkg-python": "workspace:*",
-    "lifo-pkg-vi": "workspace:*"
+    "lifo-pkg-vi": "workspace:*",
+    "monaco-editor": "^0.55.1"
   },
   "devDependencies": {
     "typescript": "^5.7.0",

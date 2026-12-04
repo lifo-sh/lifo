@@ -10,6 +10,8 @@ export interface SettingsData {
   magnification: boolean;
   magnifiedSize: number;
   showDesktopIcons: boolean;
+  /** Login items the person changed: app id -> open at startup. Apps not here use their own default. */
+  openAtLogin: Record<string, boolean>;
 }
 
 const DEFAULTS: SettingsData = {
@@ -19,6 +21,7 @@ const DEFAULTS: SettingsData = {
   magnification: true,
   magnifiedSize: 84,
   showDesktopIcons: true,
+  openAtLogin: {},
 };
 
 const KEY = 'lifo-desktop:settings';
@@ -61,6 +64,15 @@ export class Settings {
     this.data = { ...this.data, [key]: value };
     write(KEY, this.data);
     this.notify();
+  }
+
+  /** Whether an app opens when the desktop starts: the person's choice, else the app's default. */
+  opensAtLogin(appId: string, appDefault = false): boolean {
+    return this.data.openAtLogin?.[appId] ?? appDefault;
+  }
+
+  setOpensAtLogin(appId: string, on: boolean): void {
+    this.set('openAtLogin', { ...(this.data.openAtLogin ?? {}), [appId]: on });
   }
 
   /** The appearance in effect ('auto' resolved against the system). */

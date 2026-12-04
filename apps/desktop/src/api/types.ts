@@ -41,6 +41,8 @@ export interface AppInfo {
   /** Shipped with the desktop (can't be unregistered or replaced). */
   builtin: boolean;
   pinned: boolean;
+  /** Opens when the desktop starts (System Settings > Login Items). */
+  launchAtStartup: boolean;
   /** Open windows. */
   windows: number;
 }
@@ -134,6 +136,50 @@ export interface DesktopInfo {
   apps: number;
 }
 
+export type ExampleRunState = 'starting' | 'ready' | 'stopped';
+
+/** One run of an example. Window ids are null when that window isn't open. */
+export interface ExampleRun {
+  id: string;
+  name: string;
+  /** The example's folder in the box, ~/Examples/<id>. */
+  folder: string;
+  /** starting: installing, or waiting for the server; ready: the server answered (or there's nothing to wait for); stopped: its Terminal closed. */
+  state: ExampleRunState;
+  terminal: string | null;
+  browser: string | null;
+  code: string | null;
+  /** The port the server listens on, once it does. */
+  port: number | null;
+  /** Where the Browser shows it, like localhost:5173. */
+  url: string | null;
+}
+
+/** An example project (the playground's templates) the desktop can run. */
+export interface ExampleInfo {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  folder: string;
+  /** What runs in the Terminal. */
+  command: string;
+  /** The port its server listens on; null when it only prints. */
+  port: number | null;
+  /** The file Code opens, relative to the folder. */
+  main: string;
+  note: string | null;
+  /** The current or last run. */
+  run: ExampleRun | null;
+}
+
+export interface OpenExampleOptions {
+  /** Write the example's files again, replacing edits (and stop a run in progress first). */
+  fresh?: boolean;
+  /** Resolve once the server answers and the Browser is open, not as soon as the Terminal starts. */
+  wait?: boolean;
+}
+
 export type DesktopErrorCode = 'not_found' | 'invalid' | 'refused' | 'unavailable';
 
 /** Every API failure is one of these; the `desktop` command maps them to exit codes. */
@@ -187,6 +233,8 @@ export interface DesktopAPI {
     unregister(appId: string): Promise<boolean>;
     /** Close all of an app's windows; false when one refused. */
     quit(appId: string, opts?: { force?: boolean }): Promise<boolean>;
+    /** Open the app when the desktop starts, or not. Remembered in this browser. */
+    setLaunchAtStartup(appId: string, on: boolean): AppInfo;
   };
 
   /**
@@ -198,6 +246,19 @@ export interface DesktopAPI {
 
   /** A notification banner at the top right. A string is the body. */
   notify(message: string | NotifyOptions): NotificationHandle;
+
+  examples: {
+    /** The examples that can run here, in the Examples app's order. */
+    list(): ExampleInfo[];
+    /** Null when there's no such example. */
+    get(id: string): ExampleInfo | null;
+    /**
+     * Write the example's files into ~/Examples/<id> (keeping files you edited), open a Terminal
+     * there running its commands, and when its server listens, the Browser next to it. Opening an
+     * example that's running brings its windows forward.
+     */
+    open(id: string, opts?: OpenExampleOptions): Promise<ExampleRun>;
+  };
 
   dock: {
     /** App ids pinned to the Dock, in order. */

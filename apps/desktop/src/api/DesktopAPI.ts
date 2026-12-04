@@ -13,6 +13,9 @@ import {
   type CreateWindowOptions,
   type DesktopAPI,
   type DesktopInfo,
+  type ExampleInfo,
+  type ExampleRun,
+  type OpenExampleOptions,
   type MenuItemSpec,
   type NotificationHandle,
   type NotifyOptions,
@@ -68,6 +71,14 @@ export interface DesktopDeps {
   addMenu(menu: { label: string; items: MenuItemSpec[] }): () => void;
   theme(): 'dark' | 'light';
   screen(): { width: number; height: number };
+  /** Login items: whether an app opens at startup (the person's choice, else its default), and changing it. */
+  startup: { get(def: AppDefinition): boolean; set(appId: string, on: boolean): void };
+  /** The example runner (src/examples/runner.ts). */
+  examples: {
+    list(): ExampleInfo[];
+    get(id: string): ExampleInfo | null;
+    open(id: string, opts: OpenExampleOptions): Promise<ExampleRun>;
+  };
 }
 
 const EVENT_NAMES: Record<DesktopEventName, true> = {
@@ -88,6 +99,7 @@ const EVENT_NAMES: Record<DesktopEventName, true> = {
   'notification:show': true,
   'notification:click': true,
   'notification:close': true,
+  'example:change': true,
   'dock:change': true,
   'menu:update': true,
   'settings:change': true,
@@ -131,6 +143,7 @@ export function createDesktopAPI(d: DesktopDeps): DesktopAPI {
     hidden: !!def.hidden,
     builtin: registry.isBuiltin(def.id),
     pinned: d.pinned.includes(def.id),
+    launchAtStartup: d.startup.get(def),
     windows: wm.getWindowsByApp(def.id).length,
   });
 
@@ -321,6 +334,13 @@ export function createDesktopAPI(d: DesktopDeps): DesktopAPI {
         if (!def) throw notFound(`no app "${appId}"`);
         return wm.quitApp(def.id, !!opts.force);
       },
+      setLaunchAtStartup(appId, on) {
+        const def = findApp(appId ?? '');
+        if (!def) throw notFound(`no app "${appId}"`);
+        if (typeof on !== 'boolean') throw invalid('setLaunchAtStartup needs true or false');
+        d.startup.set(def.id, on);
+        return appInfo(def);
+      },
     },
 
     async open(target, arg) {
@@ -349,6 +369,18 @@ export function createDesktopAPI(d: DesktopDeps): DesktopAPI {
       if (!opts.title?.trim() && !opts.body?.trim()) throw invalid('a notification needs a title or a body');
       if (opts.timeout !== undefined && !(opts.timeout >= 0)) throw invalid('timeout must be 0 or more milliseconds');
       return d.notify(opts);
+    },
+
+    examples: {
+      list: () => d.examples.list(),
+      get(id) {
+        return typeof id === 'string' ? d.examples.get(id) : null;
+      },
+      async open(id, opts = {}) {
+        if (typeof id !== 'string' || !id.trim()) throw invalid('which example? (see: desktop examples)');
+        if (!d.examples.get(id)) throw notFound(`no example "${id}" (see: desktop examples)`);
+        return d.examples.open(id.trim().toLowerCase(), { fresh: !!opts.fresh, wait: !!opts.wait });
+      },
     },
 
     dock: {

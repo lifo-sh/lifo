@@ -2,6 +2,7 @@
 // modal dialogs (prompt, confirm, an info panel).
 
 import type { MenuItem } from '../types';
+import { withUniqueIds } from './svgIds';
 
 type Attrs = Record<string, string | number | boolean | ((e: Event) => void) | undefined | null>;
 type Child = Node | string | null | undefined | false;
@@ -12,7 +13,8 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = 
     if (v === undefined || v === null || v === false) continue;
     if (typeof v === 'function') el.addEventListener(k.replace(/^on/, '').toLowerCase(), v as EventListener);
     else if (k === 'class') el.className = String(v);
-    else if (k === 'html') el.innerHTML = String(v);
+    // SVG icons get their own ids per insertion (see svgIds.ts).
+    else if (k === 'html') el.innerHTML = String(v).trimStart().startsWith('<svg') ? withUniqueIds(String(v)) : String(v);
     else if (k === 'style') el.style.cssText = String(v);
     else if (v === true) el.setAttribute(k, '');
     else el.setAttribute(k, String(v));

@@ -23,7 +23,9 @@ import { installShortcuts } from './core/shortcuts';
 import { h, download, pickFile, confirmDialog, infoDialog, type MenuEntry } from './core/ui';
 import { LIFO_MARK } from './icons';
 import { registerBuiltinApps, PINNED } from './apps/index';
-import { newTerminalTab } from './apps/terminal/TerminalApp';
+import { newTerminalTab, runInTerminal } from './apps/terminal/TerminalApp';
+import { ExampleRegistry } from './examples/registry';
+import { ExampleRunner } from './examples/runner';
 import type { AppContext, MenuCategory } from './types';
 import { finderDefinition } from './apps/finder/FinderApp';
 import { FirefoxInstance } from './apps/firefox/FirefoxApp';
@@ -31,6 +33,22 @@ import { firefoxSupport } from './apps/firefox/support';
 import { Notifications } from './core/Notifications';
 import { createDesktopAPI, createDesktopCommand, appFromSpec, createPanel, type DesktopAPI, type MenuItemSpec } from './api';
 import { createFirefoxBrowserCommand } from 'lifo-pkg-agent/firefox';
+
+let esbuildWarm: Promise<void> | null = null;
+
+/**
+ * Load esbuild-wasm in the box once, from a throwaway script. A cold `vite` otherwise returns to
+ * the prompt before it listens: Lifo's node doesn't count esbuild's start-up as pending work
+ * (tasker item-mwcftl2q-jjcgu; lifo.sh's live demos warm it the same way). Never rejects.
+ */
+function warmEsbuild(box: DesktopBox): Promise<void> {
+  const script = '/tmp/.lifo-esbuild-warm.mjs';
+  box.vfs.writeFile(script, "const esbuild = await import('esbuild');\nawait esbuild.transform('let ok = true', { loader: 'js' });\n");
+  return box.sandbox.commands.run(`node ${script}`, { timeout: 60000 }).then(
+    () => undefined,
+    () => undefined,
+  );
+}
 
 async function boot() {
   const root = document.getElementById('desktop-root')!;
@@ -311,6 +329,28 @@ async function boot() {
   // ─── The public API, on the page and in the shell ───
 
   const notifications = new Notifications(root, bus, (appId) => registry.get(appId));
+  const examples = new ExampleRunner({
+    registry: new ExampleRegistry(),
+    home: HOME,
+    vfs: box.vfs,
+    ports: () => box.ports(),
+    // "Answers": a request to the server comes back (Vite's first page, Next's first compile), or 30 s pass.
+    answers: (port, path) => box.sandbox.fetch(`http://localhost:${port}${path}`, { timeout: 30000 }).then(
+      () => undefined,
+      () => undefined,
+    ),
+    launch: (appId, arg) => ctx.launch(appId, arg),
+    runInTerminal: (id, command, env) => runInTerminal(wm.getWindow(id)?.appInstance ?? null, command, env),
+    isOpen: (id) => !!wm.getWindow(id),
+    focus: (id) => wm.focusWindow(id),
+    close: (id) => wm.closeWindow(id, true),
+    place: (id, r) => wm.setWindowBounds(id, r),
+    area: () => wm.area(),
+    compact: () => wm.compact(),
+    onWindowClose: (fn) => bus.on('window:close', ({ windowId }) => fn(windowId)),
+    warmEsbuild: () => (esbuildWarm ??= warmEsbuild(box)),
+  });
+  examples.onChange((run) => bus.emit('example:change', { id: run.id, state: run.state, port: run.port }));
   api = createDesktopAPI({
     wm,
     registry,
@@ -336,6 +376,11 @@ async function boot() {
     },
     theme: () => settings.theme(),
     screen: () => ({ width: window.innerWidth, height: window.innerHeight }),
+    startup: {
+      get: (def) => settings.opensAtLogin(def.id, !!def.launchAtStartup),
+      set: (id, on) => settings.setOpensAtLogin(id, on),
+    },
+    examples,
   });
 
   box.registry.register('desktop', createDesktopCommand(() => api));
@@ -346,14 +391,18 @@ async function boot() {
   const w = window as unknown as { lifo?: Record<string, unknown>; __lifoDesktop?: unknown };
   w.lifo = { ...(w.lifo ?? {}), desktop: api };
   // Exposed for debugging in development, and for tests that drive the desktop.
-  w.__lifoDesktop = { box, wm, registry, ctx, settings, api, wallpapers: WALLPAPERS.map((x) => x.id) };
+  w.__lifoDesktop = { box, wm, registry, ctx, settings, api, examples, wallpapers: WALLPAPERS.map((x) => x.id) };
 
   progress(100);
   await new Promise((r) => setTimeout(r, 250));
   splash.classList.add('fade-out');
   setTimeout(() => splash.remove(), 500);
 
-  registry.launch('finder', ctx, HOME);
+  // Login items: the apps that open at startup, in registry order (Finder first, so the last
+  // one, Examples by default, is in front).
+  for (const def of registry.getAll()) {
+    if (settings.opensAtLogin(def.id, !!def.launchAtStartup)) registry.launch(def.id, ctx);
+  }
   window.dispatchEvent(new CustomEvent('lifo:desktop-ready', { detail: api }));
 }
 
