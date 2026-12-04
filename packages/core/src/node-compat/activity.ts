@@ -34,6 +34,39 @@ export function createActivityTracker(): ActivityTracker {
 	};
 }
 
+/**
+ * A fetch response whose body counts as pending work while a read of it waits on the network,
+ * as an open socket keeps Node's event loop alive: a download piped to a file (Next.js fetching
+ * its wasm SWC) lasts until the last chunk. Only reads in progress count, so a body nobody
+ * reads doesn't hold a run open. Returns the response unchanged where it can't be rebuilt.
+ */
+export function trackResponseBody(res: Response, hold: () => () => void): Response {
+  if (!res.body || res.type === 'opaque' || res.status < 200 || res.status > 599) return res;
+  try {
+    const reader = res.body.getReader();
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        const done = hold();
+        try {
+          const chunk = await reader.read();
+          if (chunk.done) controller.close();
+          else controller.enqueue(chunk.value);
+        } catch (e) {
+          controller.error(e);
+        } finally {
+          done();
+        }
+      },
+      cancel: (reason) => reader.cancel(reason),
+    }, { highWaterMark: 0 });
+    const out = new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    for (const key of ['url', 'redirected', 'type'] as const) Object.defineProperty(out, key, { value: res[key] });
+    return out;
+  } catch {
+    return res;
+  }
+}
+
 // ─── WebAssembly ───
 // Compiling or instantiating a module is asynchronous and can take hundreds of milliseconds
 // (esbuild-wasm, SWC). It can't be attributed to one run, but it's short-lived, so it's

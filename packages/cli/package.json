@@ -49,6 +49,7 @@
     "lifo-pkg-less": "workspace:*",
     "lifo-pkg-python": "workspace:*",
     "lifo-pkg-bun": "workspace:*",
+    "lifo-adapter-next": "workspace:*",
     "lifo-pkg-agent": "workspace:*"
   },
   "devDependencies": {

@@ -174,6 +174,7 @@ export { HeadlessTerminal } from './sandbox/HeadlessTerminal.js';
 
 // Lifo runtime
 export { createLifoCommand, readLifoManifest } from './pkg/lifo-runtime.js';
+export { registerPackageAdapter, type PackageAdapter } from './commands/system/package-adapters.js';
 export type { LifoAPI, LifoPackageManifest } from './pkg/lifo-runtime.js';
 export { linkPackage, unlinkPackage, loadDevLinks } from './pkg/lifo-dev.js';
 export type { DevLink, DevLinksMap } from './pkg/lifo-dev.js';

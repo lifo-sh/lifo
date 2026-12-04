@@ -96,6 +96,8 @@ import { handleTunnel } from './tunnel.js';
 import { handleCloud } from './cloud.js';
 import WebSocketImpl from 'ws';
 import type { Command, CommandRegistry } from '@lifo-sh/core';
+import { registerPackageAdapter } from '@lifo-sh/core';
+import nextAdapter from 'lifo-adapter-next';
 
 import { parseExpose, type ExposeMapping } from './args.js';
 import { serialize, deserialize } from '@lifo-sh/core';
@@ -141,6 +143,8 @@ const DEFAULT_PACKAGES: Record<string, () => Promise<{ default: Command }>> = {
 };
 
 function registerDefaultPackages(registry: CommandRegistry): void {
+	// Next.js with webpack, its turbopack.rules carried over (lifo-adapter-next).
+	registerPackageAdapter(nextAdapter);
 	for (const [name, load] of Object.entries(DEFAULT_PACKAGES)) {
 		if (registry.has(name)) continue; // installed with `lifo install`: that one wins
 		registry.register(name, async (ctx) => (await load()).default(ctx));

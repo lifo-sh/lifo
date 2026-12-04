@@ -52,6 +52,24 @@ import gitCommand from 'lifo-pkg-git';   // npm install lifo-pkg-git
 box.commands.register('git', gitCommand);
 ```
 
+## Package adapters
+
+Some npm packages pick a native-only path by default. An adapter fits such a package to a box
+without changing it on disk: it can rewrite a module's source as `node` loads it, and give a
+program environment defaults. Core has none built in; register the ones you want once per page,
+worker or process:
+
+```js
+import { registerPackageAdapter } from '@lifo-sh/core';
+import nextAdapter from 'lifo-adapter-next';   // npm install lifo-adapter-next
+registerPackageAdapter(nextAdapter);
+```
+
+`lifo-adapter-next` runs Next.js 16 with webpack, because Turbopack is native only (without it,
+`next dev` stops with Next's own "Turbopack is not supported on this platform"). It also carries
+a project's `turbopack.rules` loaders over to webpack, which is how create-next-app sets up
+Tailwind. The playground and `lifo-sh` register it.
+
 ## Writing a Lifo package
 
 ```bash

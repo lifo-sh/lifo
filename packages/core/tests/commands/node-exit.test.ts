@@ -72,6 +72,38 @@ describe('node run completion', () => {
 		for (const p of procs.getRunning()) procs.kill(p.pid);
 	});
 
+	it('waits for a fetch body that is still downloading, and not for one nobody reads', async () => {
+		// A host server that sends its body slowly, as a large download does.
+		const http = await import('node:http');
+		const server = http.createServer((_req, res) => {
+			let sent = 0;
+			res.write('x'.repeat(1000));
+			const t = setInterval(() => {
+				res.write('x'.repeat(1000));
+				if (++sent === 4) { clearInterval(t); res.end(); }
+			}, 150);
+		});
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+		const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+		try {
+			const box = await Sandbox.create();
+			await box.fs.writeFile('/tmp/dl.mjs', `
+const { WritableStream } = await import('node:stream/web');
+const res = await fetch(${JSON.stringify(url)});
+let bytes = 0;
+res.body.pipeTo(new WritableStream({ write(c) { bytes += c.length; }, close() { console.log('downloaded', bytes); } }));
+`);
+			const piped = await run(box, 'node /tmp/dl.mjs');
+			expect(piped.stdout).toBe('downloaded 5000\n');
+			const unread = await run(box, `node -e "fetch('${url}').then(() => console.log('headers'))"`);
+			expect(unread.stdout).toBe('headers\n');
+			expect(unread.ms).toBeLessThan(500);
+		} finally {
+			server.closeAllConnections?.();
+			server.close();
+		}
+	});
+
 	it('waits for a WebAssembly compile', async () => {
 		const box = await Sandbox.create();
 		// The smallest valid module: magic + version.

@@ -75,6 +75,7 @@ export default defineConfig(({ command }) => ({
       // A directory, so lifo-pkg-agent/worker and /browser resolve to src/worker.ts and src/browser.ts.
       'lifo-pkg-agent': path.resolve(__dirname, '../../packages/lifo-pkg-agent/src'),
       'lifo-pkg-ffmpeg': path.resolve(__dirname, '../../packages/lifo-pkg-ffmpeg/src/index.ts'),
+      'lifo-adapter-next': path.resolve(__dirname, '../../packages/lifo-adapter-next/src/index.ts'),
       // A directory, so lifo-pkg-bun/bunx resolves to src/bunx.ts.
       'lifo-pkg-bun': path.resolve(__dirname, '../../packages/lifo-pkg-bun/src'),
     },

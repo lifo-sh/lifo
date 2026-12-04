@@ -604,17 +604,6 @@ export function unlistedWasiBinding(info: { name?: string; optionalDependencies?
 	return prefix && range ? [`${prefix}-wasm32-wasi`, range] : null;
 }
 
-/**
- * WebAssembly builds a package downloads on first run when its native build can't load,
- * installed with it where the package would put them (a box never loads a native build).
- * Next.js fetches @next/swc-wasm-nodejs into next/wasm/ the first time `next dev` runs and
- * skips the download when it's there. Its downloader needs synchronous zlib (tar), which a box
- * doesn't have yet, and installing it here also saves that download on every fresh project.
- */
-const FIRST_RUN_DOWNLOADS: Record<string, (version: string) => Array<[name: string, range: string, dir: string]>> = {
-	next: (version) => [['@next/swc-wasm-nodejs', version, 'wasm/@next/swc-wasm-nodejs']],
-};
-
 /** Whether the registry has `name@range` (for optional packages Lifo infers). */
 async function registryHas(state: InstallState, name: string, range: string): Promise<boolean> {
 	try {
@@ -652,12 +641,6 @@ async function installInto(state: InstallState, name: string, range: string, tar
 			if (info.peerDependenciesMeta?.[pn]?.optional || deps.some(([dn]) => dn === pn)) continue;
 			state.peers.push({ name: pn, range: pr, from: containingModules });
 		}
-		const firstRun = (FIRST_RUN_DOWNLOADS[name]?.(info.version) ?? []).map(([dn, dr, dir]) =>
-			installInto(state, dn, dr, join(targetDir, dir)).catch((e) => {
-				state.stderr.write(`  warn: could not install ${dn}: ${e instanceof Error ? e.message : String(e)}\n`);
-				return 0;
-			}));
-		for (const n of await Promise.all(firstRun)) count += n;
 		if (deps.length > 0) {
 			const childModules = join(targetDir, 'node_modules');
 			const results = await Promise.all(
