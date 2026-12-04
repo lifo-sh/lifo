@@ -234,6 +234,9 @@ importers:
       '@lifo-sh/ui':
         specifier: workspace:*
         version: link:../ui
+      '@tybys/wasm-util':
+        specifier: ^0.10.5
+        version: 0.10.5
       acorn:
         specifier: ^8.17.0
         version: 8.17.0
@@ -2413,6 +2416,9 @@ packages:
 
   '@ts-morph/common@0.27.0':
     resolution: {integrity: sha512-Wf29UqxWDpc+i61k3oIOzcUfQt79PIT9y/MWfAGlrkjg6lBC1hwDECLXPVJAhWjiGbfBCxZd65F/LIZF3+jeJQ==}
+
+  '@tybys/wasm-util@0.10.5':
+    resolution: {integrity: sha512-dOGOPxlaNV+G046mZzN+9C0dAcQZeSKcXiVaM0TYy/LM4ttTmgSBDxYfovcYI8Em3+eAbiAYpvWLOv8+ZVRJKA==}
 
   '@types/argparse@1.0.38':
     resolution: {integrity: sha512-ebDJ9b0e702Yr7pWgB0jzm+CX4Srzz8RcXtLJDJB+BSccqMa36uyH/zUsSYao5+BD1ytv3k3rPYCq4mAE1hsXA==}
@@ -6680,6 +6686,10 @@ snapshots:
       fast-glob: 3.3.3
       minimatch: 10.2.1
       path-browserify: 1.0.1
+
+  '@tybys/wasm-util@0.10.5':
+    dependencies:
+      tslib: 2.8.1
 
   '@types/argparse@1.0.38': {}
 

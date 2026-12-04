@@ -1,6 +1,7 @@
 import type { VFS } from '../kernel/vfs/index.js';
 import type { CommandOutputStream } from '../commands/types.js';
 import { createFs } from './fs.js';
+import { createWasiModule } from './wasi.js';
 import { createPathModule } from './path.js';
 import { createOs } from './os.js';
 import { createProcess } from './process.js';
@@ -121,6 +122,11 @@ export function createModuleMap(ctx: NodeContext): Record<string, () => unknown>
     'path/posix': () => (map.path() as { posix: unknown }).posix,
     'path/win32': () => (map.path() as { win32: unknown }).win32,
     os: () => createOs(ctx.env),
+    // WASI on the box's files (wasi.ts), for WebAssembly modules and napi-rs wasm32-wasi addons.
+    wasi: () => {
+      let fs: Record<string, unknown> | undefined;
+      return createWasiModule({ getFs: () => (fs ??= map.fs() as Record<string, unknown>), stdout: ctx.stdout, stderr: ctx.stderr });
+    },
     process: () => createProcess({
       argv: ctx.argv,
       env: ctx.env,
