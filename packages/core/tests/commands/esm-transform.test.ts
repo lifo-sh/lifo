@@ -98,6 +98,53 @@ describe('transformEsmToCjs', () => {
     expect(out).toContain('require("y")');
     expect(noEsmSyntax(out)).toBe(true);
   });
+
+  describe('import attributes', () => {
+    // Runs transformed code with a require that serves `mods`, returning module.exports.
+    function run(src: string, mods: Record<string, unknown>): Record<string, unknown> {
+      const out = transformEsmToCjs(src);
+      const module = { exports: {} as Record<string, unknown> };
+      new Function('exports', 'require', 'module', out)(module.exports, (m: string) => {
+        if (!(m in mods)) throw new Error(`unexpected require(${m})`);
+        return mods[m];
+      }, module);
+      return module.exports;
+    }
+
+    it('imports a JSON file whole (nitro runtime/meta.mjs)', () => {
+      const pkg = { name: 'nitro', version: '3.0.0' };
+      const exports = run(
+        `import { fileURLToPath } from "node:url";\nimport packageJson from "../../package.json" with { type: "json" };\nexport const version = packageJson.version;\n`,
+        { 'node:url': { fileURLToPath: () => '' }, '../../package.json': pkg },
+      );
+      expect(exports.version).toBe('3.0.0');
+    });
+
+    it('gives a JSON default import the file itself, even with a "default" key', () => {
+      const json = { default: 'not me', other: 1 };
+      expect(run(`import data from './data.json' with { type: 'json' };\nexport default data;`, { './data.json': json })).toBe(json);
+      expect(run(`import * as ns from "./data.json" with { "type": "json" };\nexport default ns;`, { './data.json': json })).toEqual({ default: json });
+    });
+
+    it('accepts the older assert form and minified spacing', () => {
+      const json = { v: 2 };
+      expect(run(`import a from "./a.json" assert { type: "json" };\nexport default a;`, { './a.json': json })).toBe(json);
+      expect(run(`import a from"./a.json"with{type:"json"};export default a;`, { './a.json': json })).toBe(json);
+    });
+
+    it('drops attributes from other imports and re-exports', () => {
+      const exports = run(
+        `import "./side.js" with { type: "x" };\nimport { a } from "./m.js" with { type: "x" };\nexport { b } from "./m.js" with { type: "x" };\nexport * from "./n.js" with { type: "x" };\nexport const c = a;`,
+        { './side.js': {}, './m.js': { a: 1, b: 2 }, './n.js': { d: 4 } },
+      );
+      expect(exports).toMatchObject({ b: 2, c: 1, d: 4 });
+    });
+
+    it('leaves import-like text inside strings alone', () => {
+      const out = transformEsmToCjs(`const s = 'import x from "y" with { type: "json" }';\nexport { s };`);
+      expect(out).toContain(`'import x from "y" with { type: "json" }'`);
+    });
+  });
 });
 
 describe('transformEsmToCjs: wrapper-parameter names (Vite 8, oxc-parser)', () => {
