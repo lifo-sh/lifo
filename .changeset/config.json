@@ -21,11 +21,7 @@
     "lifo-pkg-cal",
     "lifo-pkg-fastfetch",
     "lifo-pkg-ffmpeg",
-    "lifo-pkg-git",
-    "lifo-pkg-less",
     "lifo-pkg-man",
-    "lifo-pkg-nano",
-    "lifo-pkg-vi",
     "orchd"
   ]
 }
