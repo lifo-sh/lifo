@@ -58,6 +58,9 @@ export class ExitSignal {
 /** Shell pids for `$$`: each interpreter gets its own, stable for its lifetime. */
 let nextShellPid = 1000;
 
+/** A command named by its path in a system bin directory: /bin/x, /usr/bin/x, /usr/local/sbin/x. */
+const SYSTEM_BIN = /^\/(?:usr\/(?:local\/)?)?s?bin\/([^/]+)$/;
+
 export type BuiltinFn = (
   args: string[],
   stdout: CommandOutputStream,
@@ -232,21 +235,16 @@ export class Interpreter {
   }
 
   private async executeListEntries(entries: ListNode['entries'], terminalStdin?: TerminalStdin, defaults?: StreamDefaults): Promise<number> {
-    let exitCode = 0;
-
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i];
-      exitCode = await this.executePipeline(entry.pipeline, terminalStdin, defaults);
-
-      // Check the connector on current entry to decide whether to continue
-      if (entry.connector === '&&' && exitCode !== 0) {
-        // Skip remaining entries until we find || or end
-        break;
-      }
-      if (entry.connector === '||' && exitCode === 0) {
-        // Skip remaining entries until we find && or end
-        break;
-      }
+    // && and || have equal precedence and group left to right, as in POSIX sh:
+    // `a || b && c` is `(a || b) && c`. A connector whose condition fails skips only the next
+    // pipeline, and the status carries on to the connector after it, so `false && x || y` runs y
+    // and `true || false && z` runs z. (Stopping at the first skip dropped the rest of the line:
+    // Claude Code's `source snap || true && eval '<command>'` never ran the command.)
+    let exitCode = await this.executePipeline(entries[0].pipeline, terminalStdin, defaults);
+    for (let i = 1; i < entries.length; i++) {
+      const connector = entries[i - 1].connector;
+      if ((connector === '&&' && exitCode !== 0) || (connector === '||' && exitCode === 0)) continue;
+      exitCode = await this.executePipeline(entries[i].pipeline, terminalStdin, defaults);
     }
 
     this.lastExitCode = exitCode;
@@ -844,7 +842,14 @@ export class Interpreter {
       ? [...redirect.runAs, ...expandedArgs.slice(1)]
       : expandedArgs;
 
-    const [name, ...args] = effectiveArgs;
+    const [given, ...args] = effectiveArgs;
+    // `/usr/bin/node`, `/bin/sh`, `/usr/bin/env`: a box's commands have no files in the system
+    // bin directories, so a path there runs the command of that name. Programs spawn
+    // process.execPath (/usr/bin/node) and scripts name /usr/bin/env.
+    const systemBin = SYSTEM_BIN.exec(given)?.[1];
+    const name = systemBin && (this.config.builtins.has(systemBin) || this.config.registry.has(systemBin))
+      ? systemBin
+      : given;
 
     // Check alias expansion
     const aliases = this.config.aliases;
@@ -931,7 +936,7 @@ export class Interpreter {
           }
         } else {
           // Check registry
-          const command = await this.config.registry.resolve(name);
+          const command = await this.config.registry.resolve(name, this.config.env);
           if (!command) {
             // To stderr (not the terminal directly) so `2>&1` / `2>/dev/null`
             // apply to it, as in bash.
@@ -980,6 +985,10 @@ export class Interpreter {
                 : undefined,
               executeCapture: (captureInput, captureOpts) => this.executeCapture(captureInput, captureOpts),
               executeCaptureResult: (captureInput, captureOpts) => this.executeCaptureResult(captureInput, captureOpts),
+              runInherited: (childInput, childOpts) => this.executeInherited(childInput, terminalStdin, {
+                stdout, stderr, stdin, abortSignal: abortController.signal,
+                scope: { cwd: childOpts?.cwd ?? cwd },
+              }),
             };
 
             // Register process BEFORE executing so ps can see itself
@@ -1154,6 +1163,22 @@ export class Interpreter {
     }
 
     return { stdout: captured, stderr: capturedErr, code };
+  }
+
+  /**
+   * Run a command line for a running command, on that command's streams, terminal input, abort
+   * signal and working directory (CommandContext.runInherited). `exit` ends only this line.
+   */
+  private async executeInherited(input: string, terminalStdin: TerminalStdin | undefined, defaults: StreamDefaults): Promise<number> {
+    this.scriptDepth++;
+    try {
+      return await this.executeLine(input, terminalStdin, defaults);
+    } catch (e) {
+      if (e instanceof ExitSignal) return e.exitCode;
+      throw e;
+    } finally {
+      this.scriptDepth--;
+    }
   }
 
   private createExpandContext(cwd: string = this.config.getCwd()): ExpandContext {

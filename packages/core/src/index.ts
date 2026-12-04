@@ -36,6 +36,14 @@ export type { WsPipe, WsPipeHooks, WsPipeOptions } from './kernel/network/ws-pip
 // is injected rather than imported so this entry stays browser-safe.
 export { exposePort } from './kernel/network/expose.js';
 export type { ExposePortOptions, ExposedPort, HostHttpModule, HostHttpServer } from './kernel/network/expose.js';
+
+// A raw TCP connection to an in-VM server (HTTP/1.1 and upgrades, as bytes) and
+// name resolution against the box's /etc/hosts, for clients that bring their own
+// TCP stack, like a browser engine compiled to WebAssembly.
+export { openPortStream } from './kernel/network/port-stream.js';
+export type { PortStream, PortStreamPeer, PortStreamOptions } from './kernel/network/port-stream.js';
+export { resolveHost, parseHosts, isLoopbackAddress } from './kernel/network/hosts.js';
+export type { HostResolution } from './kernel/network/hosts.js';
 export type {
 	VmWebSocket,
 	VmMessageEvent,
@@ -124,6 +132,7 @@ export type { SerializedNode } from './kernel/persistence/index.js';
 
 // Commands
 export { CommandRegistry, createDefaultRegistry } from './commands/registry.js';
+export type { CommandFallback } from './commands/registry.js';
 export type {
 	Command,
 	CommandContext,
@@ -174,6 +183,7 @@ export { HeadlessTerminal } from './sandbox/HeadlessTerminal.js';
 
 // Lifo runtime
 export { createLifoCommand, readLifoManifest } from './pkg/lifo-runtime.js';
+export { registerPackageAdapter, type PackageAdapter } from './commands/system/package-adapters.js';
 export type { LifoAPI, LifoPackageManifest } from './pkg/lifo-runtime.js';
 export { linkPackage, unlinkPackage, loadDevLinks } from './pkg/lifo-dev.js';
 export type { DevLink, DevLinksMap } from './pkg/lifo-dev.js';

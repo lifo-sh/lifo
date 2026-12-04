@@ -1,0 +1,23 @@
+{
+  "name": "@lifo-sh/desktop-app-about",
+  "version": "1.0.0",
+  "private": true,
+  "description": "This box: its files, processes and uptime.",
+  "type": "module",
+  "lifo": {
+    "app": {
+      "id": "about",
+      "name": "About This Box",
+      "icon": "icon.svg",
+      "entry": "AboutApp.ts",
+      "window": {
+        "width": 340,
+        "height": 400,
+        "minWidth": 300,
+        "minHeight": 360,
+        "singleton": true
+      },
+      "hidden": true
+    }
+  }
+}

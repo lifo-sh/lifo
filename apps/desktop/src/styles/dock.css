@@ -36,7 +36,6 @@
   height: var(--dock-size);
   transition: width 90ms ease-out, height 90ms ease-out;
   will-change: width, height;
-  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.3));
 }
 .lf-dock-icon svg {
   width: 100%;
@@ -44,7 +43,7 @@
   display: block;
 }
 .lf-dock-item:active .lf-dock-icon {
-  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.3)) brightness(0.7);
+  filter: brightness(0.7);
 }
 .lf-dock-item:focus-visible .lf-dock-icon {
   outline: 2px solid var(--accent);
@@ -65,7 +64,7 @@
   background: rgba(0, 0, 0, 0.7);
 }
 .lf-dock-item.bouncing .lf-dock-icon {
-  animation: lf-bounce 0.62s cubic-bezier(0.3, 0, 0.7, 1) infinite;
+  animation: lf-bounce 0.62s cubic-bezier(0.3, 0, 0.7, 1) 1;
 }
 @keyframes lf-bounce {
   0%,

@@ -1,8 +1,15 @@
 import type { Command } from './types.js';
 
+/**
+ * Resolves a name the registry has no command for (a command-not-found hook): a command to run
+ * for it, or undefined to pass. `env` is the environment the command would run with.
+ */
+export type CommandFallback = (name: string, env: Record<string, string>) => Command | undefined | Promise<Command | undefined>;
+
 export class CommandRegistry {
   private commands = new Map<string, Command>();
   private lazy = new Map<string, () => Promise<{ default: Command }>>();
+  private fallbacks: CommandFallback[] = [];
 
   register(name: string, command: Command): void {
     this.commands.set(name, command);
@@ -17,7 +24,18 @@ export class CommandRegistry {
     this.lazy.delete(name);
   }
 
-  async resolve(name: string): Promise<Command | undefined> {
+  /**
+   * Ask `fallback` for names that have no command, after the registered ones (in the order they
+   * were added). Its answers aren't remembered. Returns the function that removes it.
+   */
+  addFallback(fallback: CommandFallback): () => void {
+    this.fallbacks.push(fallback);
+    return () => {
+      this.fallbacks = this.fallbacks.filter((f) => f !== fallback);
+    };
+  }
+
+  async resolve(name: string, env: Record<string, string> = {}): Promise<Command | undefined> {
     const cmd = this.commands.get(name);
     if (cmd) return cmd;
 
@@ -29,6 +47,10 @@ export class CommandRegistry {
       return mod.default;
     }
 
+    for (const fallback of this.fallbacks) {
+      const found = await fallback(name, env);
+      if (found) return found;
+    }
     return undefined;
   }
 
@@ -82,6 +104,8 @@ export function createDefaultRegistry(): CommandRegistry {
 
   // System
   registry.registerLazy('env', () => import('./system/env.js'));
+  registry.registerLazy('sh', async () => ({ default: (await import('./system/sh.js')).sh }));
+  registry.registerLazy('bash', async () => ({ default: (await import('./system/sh.js')).bash }));
   registry.registerLazy('uname', () => import('./system/uname.js'));
   registry.registerLazy('date', () => import('./system/date.js'));
   registry.registerLazy('sleep', () => import('./system/sleep.js'));

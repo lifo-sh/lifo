@@ -6,6 +6,7 @@ import { portBridgePlugin } from './src/vite-plugin-port-bridge';
 import { corsProxyPlugin } from './src/vite-plugin-cors-proxy';
 import { browsePlugin } from './src/vite-plugin-browse';
 import { firefoxPlugin } from './src/vite-plugin-firefox';
+import { bareQueryFlagsPlugin } from './src/vite-plugin-bare-query-flags';
 
 // LIFO_EMBED=1: served by the lifo.sh website's dev server, which proxies /playground/*
 // here (website/scripts/dev.mjs), so edits show up on the site live. Same base as the
@@ -16,7 +17,7 @@ const embedded = process.env.LIFO_EMBED === '1';
 
 export default defineConfig(({ command }) => ({
   base: command === 'build' || embedded ? '/playground/' : '/',
-  plugins: [react(), tailwindcss(), portBridgePlugin(), corsProxyPlugin(), browsePlugin(), firefoxPlugin()],
+  plugins: [bareQueryFlagsPlugin(), react(), tailwindcss(), portBridgePlugin(), corsProxyPlugin(), browsePlugin(), firefoxPlugin()],
   server: {
     port: embedded ? 5273 : 5173,
     ...(embedded && {
@@ -42,6 +43,9 @@ export default defineConfig(({ command }) => ({
       '@xterm/addon-fit',
       '@xterm/addon-webgl',
       'isomorphic-git',
+      // lifo-pkg-nix's decoders, which it imports only when `nix` first runs.
+      'lifo-pkg-nix > fzstd',
+      'lifo-pkg-nix > xz-decompress',
     ],
   },
   // Module workers: the Isolation example's box worker (src/lib/box.worker.ts) loads core, which
@@ -75,6 +79,11 @@ export default defineConfig(({ command }) => ({
       // A directory, so lifo-pkg-agent/worker and /browser resolve to src/worker.ts and src/browser.ts.
       'lifo-pkg-agent': path.resolve(__dirname, '../../packages/lifo-pkg-agent/src'),
       'lifo-pkg-ffmpeg': path.resolve(__dirname, '../../packages/lifo-pkg-ffmpeg/src/index.ts'),
+      'lifo-adapter-next': path.resolve(__dirname, '../../packages/lifo-adapter-next/src/index.ts'),
+      // A directory, so lifo-pkg-bun/bunx resolves to src/bunx.ts.
+      'lifo-pkg-bun': path.resolve(__dirname, '../../packages/lifo-pkg-bun/src'),
+      // A directory, so lifo-pkg-nix/nix-shell resolves to src/nix-shell.ts.
+      'lifo-pkg-nix': path.resolve(__dirname, '../../packages/lifo-pkg-nix/src'),
     },
   },
 }));

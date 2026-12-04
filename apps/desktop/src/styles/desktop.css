@@ -225,3 +225,30 @@ body.lf-overview .lf-win.overview:hover {
     display: none;
   }
 }
+
+/* Rubber-band selection (core/marquee.ts) on the desktop and in Finder */
+.lf-marquee {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  border: 1px solid rgba(110, 160, 255, 0.85);
+  background: rgba(70, 130, 240, 0.2);
+  border-radius: 2px;
+}
+:root[data-theme='light'] .lf-marquee {
+  border-color: rgba(10, 100, 230, 0.7);
+  background: rgba(10, 100, 230, 0.14);
+}
+body.lf-marqueeing,
+body.lf-marqueeing * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: default !important;
+}
+.lf-wallpaper,
+.lf-desktop-icons {
+  touch-action: none;
+}
+.lf-desktop-icons:focus {
+  outline: none;
+}

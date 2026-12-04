@@ -20,6 +20,7 @@ import type { FFmpeg as FFmpegType } from '@ffmpeg/ffmpeg';
 // to avoid Vite/esm.sh breaking ffmpeg.wasm's internal Worker creation.
 const CDN_BASE = 'https://cdn.jsdelivr.net/npm';
 const FFMPEG_CDN = `${CDN_BASE}/@ffmpeg/ffmpeg@0.12.10/dist/esm/index.js`;
+const FFMPEG_WORKER_CDN = `${CDN_BASE}/@ffmpeg/ffmpeg@0.12.10/dist/esm/worker.js`;
 const UTIL_CDN = `${CDN_BASE}/@ffmpeg/util@0.12.1/dist/esm/index.js`;
 const CORE_BASE_URL = `${CDN_BASE}/@ffmpeg/core@0.12.10/dist/esm`;
 
@@ -48,7 +49,15 @@ async function getFFmpeg(
 
     stdout.write('Loading ffmpeg core...\n');
 
+    // ffmpeg.wasm starts its worker from the URL of its own module (jsdelivr here), and a
+    // browser refuses a Worker script from another origin. A same-origin blob module that
+    // imports the real worker is allowed, and its relative imports resolve against the CDN.
+    const classWorkerURL = URL.createObjectURL(
+      new Blob([`import ${JSON.stringify(FFMPEG_WORKER_CDN)};\n`], { type: 'text/javascript' }),
+    );
+
     await ffmpeg.load({
+      classWorkerURL,
       coreURL: await toBlobURL(`${CORE_BASE_URL}/ffmpeg-core.js`, 'text/javascript'),
       wasmURL: await toBlobURL(`${CORE_BASE_URL}/ffmpeg-core.wasm`, 'application/wasm'),
     });

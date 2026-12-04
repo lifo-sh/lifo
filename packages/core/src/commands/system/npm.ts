@@ -37,6 +37,9 @@ interface RegistryVersionInfo {
 	scripts?: Record<string, string>;
 	dependencies?: Record<string, string>;
 	devDependencies?: Record<string, string>;
+	optionalDependencies?: Record<string, string>;
+	peerDependencies?: Record<string, string>;
+	peerDependenciesMeta?: Record<string, { optional?: boolean }>;
 	dist: {
 		tarball: string;
 		shasum?: string;
@@ -100,6 +103,46 @@ function compareVersions(a: [number, number, number], b: [number, number, number
 	return a[2] - b[2];
 }
 
+/** The prerelease part of a version ("next.11" of 3.0.0-next.11), or null for a release. */
+function prereleaseOf(v: string): string | null {
+	const m = v.match(/^v?\d+\.\d+\.\d+-([0-9A-Za-z.-]+)/);
+	return m ? m[1] : null;
+}
+
+/** semver's order of prerelease identifiers: numbers numerically and below words; a longer set wins a tie. */
+function comparePrerelease(a: string, b: string): number {
+	const pa = a.split('.');
+	const pb = b.split('.');
+	for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+		if (pa[i] === undefined) return -1;
+		if (pb[i] === undefined) return 1;
+		const na = /^\d+$/.test(pa[i]);
+		const nb = /^\d+$/.test(pb[i]);
+		if (na && nb) {
+			const d = Number(pa[i]) - Number(pb[i]);
+			if (d !== 0) return d;
+		} else if (na !== nb) {
+			return na ? -1 : 1;
+		} else if (pa[i] !== pb[i]) {
+			return pa[i] < pb[i] ? -1 : 1;
+		}
+	}
+	return 0;
+}
+
+/** Full semver order: x.y.z first, then a release above its prereleases, then prerelease identifiers. */
+export function compareFull(a: string, b: string): number {
+	const va = parseVersion(a);
+	const vb = parseVersion(b);
+	if (!va || !vb) return 0;
+	const d = compareVersions(va, vb);
+	if (d !== 0) return d;
+	const pa = prereleaseOf(a);
+	const pb = prereleaseOf(b);
+	if (pa === null || pb === null) return pa === pb ? 0 : pa === null ? 1 : -1;
+	return comparePrerelease(pa, pb);
+}
+
 function isVersionRange(version: string): boolean {
 	// Range operators, wildcards, ||, or spaces (hyphen/compound ranges).
 	if (/[\^~><=|*x\s]/i.test(version)) return true;
@@ -108,7 +151,7 @@ function isVersionRange(version: string): boolean {
 	return /^\d+(\.\d+)?$/.test(version);
 }
 
-function satisfiesRange(version: string, range: string): boolean {
+export function satisfiesRange(version: string, range: string): boolean {
 	const v = parseVersion(version);
 	if (!v) return false;
 
@@ -120,9 +163,20 @@ function satisfiesRange(version: string, range: string): boolean {
 	if (version.includes('-')) {
 		if (range === version) return true;
 		if (!range.includes('-')) return false;
-		const r = parseVersion(range.replace(/^[\^~>=<\s]+/, ''));
+		const op = range.match(/^[\^~>=<\s]*/)![0].replace(/\s/g, '');
+		const base = range.replace(/^[\^~>=<\s]+/, '').replace(/^v/, '');
+		const r = parseVersion(base);
 		if (!r || v[0] !== r[0] || v[1] !== r[1] || v[2] !== r[2]) return false;
-		return true;
+		const vp = prereleaseOf(version);
+		const rp = prereleaseOf(base);
+		if (vp === null || rp === null) return false;
+		// An exact prerelease (3.0.0-next.11) is only itself; with an operator, the same x.y.z
+		// at or above the range's prerelease (^3.0.0-next.5 takes next.11, not next.0).
+		if (op === '' || op === '=') return comparePrerelease(vp, rp) === 0;
+		if (op === '<') return comparePrerelease(vp, rp) < 0;
+		if (op === '<=') return comparePrerelease(vp, rp) <= 0;
+		if (op === '>') return comparePrerelease(vp, rp) > 0;
+		return comparePrerelease(vp, rp) >= 0;
 	}
 
 	// Exact
@@ -173,6 +227,63 @@ function encodePackageName(name: string): string {
 		: encodeURIComponent(name);
 }
 
+/** Waits between attempts after a request fails (npm retries twice too, with its own backoff). */
+const RETRY_DELAYS_MS = [250, 1500];
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		if (signal.aborted) return reject(signal.reason);
+		const t = setTimeout(() => { signal.removeEventListener('abort', onAbort); resolve(); }, ms);
+		const onAbort = () => { clearTimeout(t); reject(signal.reason); };
+		signal.addEventListener('abort', onAbort, { once: true });
+	});
+}
+
+/** Whether a registry answer is worth asking again, as npm does: timeouts, rate limits, server errors. */
+function retryableStatus(status: number): boolean {
+	return status === 408 || status === 429 || status >= 500;
+}
+
+/**
+ * A registry request, and what `read` makes of the response, retried like npm's
+ * (make-fetch-happen): a network error, a body cut off while reading, or a 408/429/5xx answer
+ * is tried again, twice, honouring Retry-After. A dropped request used to drop the package
+ * from the install (`warn: could not install …`), and the app failed later with "Cannot find
+ * module".
+ */
+async function registryFetch<T>(
+	url: string,
+	init: RequestInit & { signal: AbortSignal },
+	read: (response: Response) => Promise<T>,
+): Promise<T> {
+	for (let attempt = 0; ; attempt++) {
+		const last = attempt >= RETRY_DELAYS_MS.length;
+		let wait = RETRY_DELAYS_MS[attempt];
+		try {
+			const response = await fetch(url, init);
+			if (last || !retryableStatus(response.status)) return await read(response);
+			const header = response.headers.get('retry-after');
+			const after = header === null || header.trim() === '' ? NaN : Number(header);
+			if (Number.isFinite(after) && after >= 0) wait = Math.min(after * 1000, 30_000);
+		} catch (e) {
+			if (last || init.signal.aborted || e instanceof RegistryAnswer) throw e;
+		}
+		await sleep(wait, init.signal);
+	}
+}
+
+/** An error the registry answered with (not found, a bad range): asking again won't change it. */
+class RegistryAnswer extends Error {}
+
+/** Report a package this install couldn't install, once, and remember it. */
+function warnFailed(state: InstallState, name: string, e: unknown): number {
+	if (!state.failed.has(name)) {
+		state.failed.add(name);
+		state.stderr.write(`  warn: could not install ${name}: ${e instanceof Error ? e.message : String(e)}\n`);
+	}
+	return 0;
+}
+
 async function fetchPackageInfo(
 	registry: string,
 	name: string,
@@ -188,15 +299,15 @@ async function fetchPackageInfo(
 	const tag = version || 'latest';
 	const url = `${registry}/${encodePackageName(name)}/${tag}`;
 
-	const response = await fetch(url, { signal });
-	if (!response.ok) {
-		if (response.status === 404) {
-			throw new Error(`Package '${name}${version ? '@' + version : ''}' not found in registry`);
+	return registryFetch(url, { signal }, async (response) => {
+		if (!response.ok) {
+			if (response.status === 404) {
+				throw new RegistryAnswer(`Package '${name}${version ? '@' + version : ''}' not found in registry`);
+			}
+			throw new RegistryAnswer(`Registry returned ${response.status} ${response.statusText}`);
 		}
-		throw new Error(`Registry returned ${response.status} ${response.statusText}`);
-	}
-
-	return await response.json();
+		return await response.json();
+	});
 }
 
 async function fetchWithRange(
@@ -206,22 +317,18 @@ async function fetchWithRange(
 	signal: AbortSignal,
 ): Promise<RegistryVersionInfo> {
 	const url = `${registry}/${encodePackageName(name)}`;
-	const response = await fetch(url, {
-		signal,
-		headers: { Accept: 'application/json' },
+	const data = await registryFetch(url, { signal, headers: { Accept: 'application/json' } }, async (response) => {
+		if (response.status === 404) throw new RegistryAnswer(`Package '${name}' not found in registry`);
+		if (!response.ok) throw new RegistryAnswer(`Registry returned ${response.status} ${response.statusText} for '${name}'`);
+		return await response.json();
 	});
-	if (!response.ok) {
-		throw new Error(`Package '${name}' not found in registry`);
-	}
-
-	const data = await response.json();
 	const versions = Object.keys(data.versions || {});
 
 	const matching = versions
 		.filter((v) => satisfiesRange(v, range))
 		.map((v) => ({ version: v, parsed: parseVersion(v)! }))
 		.filter((v) => v.parsed !== null)
-		.sort((a, b) => compareVersions(b.parsed, a.parsed)); // highest first
+		.sort((a, b) => compareFull(b.version, a.version)); // highest first, prereleases in order
 
 	if (matching.length === 0) {
 		throw new Error(`No version of '${name}' satisfies '${range}'`);
@@ -236,12 +343,10 @@ async function downloadAndExtract(
 	vfs: VFS,
 	signal: AbortSignal,
 ): Promise<void> {
-	const response = await fetch(tarballUrl, { signal });
-	if (!response.ok) {
-		throw new Error(`Failed to download tarball: ${response.status}`);
-	}
-
-	const arrayBuffer = await response.arrayBuffer();
+	const arrayBuffer = await registryFetch(tarballUrl, { signal }, async (response) => {
+		if (!response.ok) throw new RegistryAnswer(`Failed to download tarball: ${response.status}`);
+		return await response.arrayBuffer();
+	});
 	const compressed = new Uint8Array(arrayBuffer);
 
 	// Decompress gzip → parse tar
@@ -367,6 +472,12 @@ interface InstallState {
 	pendingTop: Map<string, Promise<string | null>>;
 	/** In-flight installs keyed by absolute target dir → resolves to count. */
 	inFlight: Map<string, Promise<number>>;
+	/** Peer dependencies installed packages asked for, resolved once their own install is done. */
+	peers: Array<{ name: string; range: string; from: string }>;
+	/** Packages already in place whose dependencies this install has checked, by dir. */
+	checked: Set<string>;
+	/** Packages this install couldn't install (already reported), by name. */
+	failed: Set<string>;
 }
 
 function createInstallState(
@@ -386,7 +497,34 @@ function createInstallState(
 		topVersions: new Map(),
 		pendingTop: new Map(),
 		inFlight: new Map(),
+		peers: [],
+		checked: new Set(),
+		failed: new Set(),
 	};
+}
+
+/**
+ * npm 7+ installs a package's required (not optional) peer dependencies too, next to it, unless
+ * a copy is already there: @napi-rs/wasm-runtime needs @emnapi/core and @emnapi/runtime this way
+ * (oxc-parser's WebAssembly build, which TanStack's devtools load). They're resolved after the
+ * install that asked for them, so a project's own versions (react) claim their places first; a
+ * peer that conflicts with an installed copy is left to it, as npm does with --legacy-peer-deps.
+ */
+async function installPeers(state: InstallState): Promise<number> {
+	let count = 0;
+	while (state.peers.length > 0) {
+		const batch = state.peers.splice(0);
+		const results = await Promise.all(batch.map(async ({ name, range, from }) => {
+			const res = findResolution(state, name, range, from);
+			if (res.resolved || res.conflict) return 0;
+			return installDep(state, name, range, from).catch((e) => {
+				state.stderr.write(`  warn: could not install peer ${name}: ${e instanceof Error ? e.message : String(e)}\n`);
+				return 0;
+			});
+		}));
+		for (const n of results) count += n;
+	}
+	return count;
 }
 
 /** Given a `.../node_modules` dir, return the next node_modules up the chain, or null at the root. */
@@ -410,7 +548,7 @@ function findResolution(
 	name: string,
 	range: string,
 	fromModulesDir: string,
-): { resolved: boolean; conflict: boolean } {
+): { resolved: boolean; conflict: boolean; at?: string } {
 	let dir: string | null = fromModulesDir;
 	while (dir) {
 		const pj = join(dir, name, 'package.json');
@@ -419,7 +557,7 @@ function findResolution(
 				const v = JSON.parse(state.vfs.readFileString(pj)).version as string;
 				// Nearest wins in Node resolution: if it satisfies, reuse; if not, we
 				// must shadow it at the requester's own node_modules.
-				return { resolved: satisfiesRange(v, range), conflict: !satisfiesRange(v, range) };
+				return { resolved: satisfiesRange(v, range), conflict: !satisfiesRange(v, range), at: join(dir, name) };
 			} catch {
 				return { resolved: false, conflict: true };
 			}
@@ -472,6 +610,67 @@ function linkGlobalBins(state: InstallState, info: RegistryVersionInfo, targetDi
 	}
 }
 
+/**
+ * A package's dependencies minus its optional ones. npm lets an optionalDependencies entry
+ * override a dependencies entry of the same name, and some packages list their platform
+ * binaries under both: TypeScript 7 names all twenty of its native compilers (about 550 MB)
+ * in each. The optional ones a box can use come from boxOptionalDependencies.
+ */
+export function requiredDependencies(info: { dependencies?: Record<string, string>; optionalDependencies?: Record<string, string> }): [string, string][] {
+	const optional = info.optionalDependencies ?? {};
+	return Object.entries(info.dependencies ?? {}).filter(([name]) => !Object.hasOwn(optional, name));
+}
+
+// Packages whose native addon Lifo already replaces with a JS shim (node.ts), so their
+// wasm build would be downloaded and never loaded.
+const SHIMMED_NATIVE_PACKAGES = new Set(['@tailwindcss/oxide']);
+
+/**
+ * The optional dependencies to install in a box. Native addons ship one optional package per
+ * platform, and a box can load none of them, except the napi-rs WebAssembly build
+ * (`<pkg>-wasm32-wasi`, e.g. `@rolldown/binding-wasm32-wasi`), which Lifo runs
+ * (node-compat/napi-wasi). Every other optional dependency stays skipped, as before.
+ */
+export function boxOptionalDependencies(info: { name?: string; optionalDependencies?: Record<string, string> }): [string, string][] {
+	if (!info.optionalDependencies || (info.name && SHIMMED_NATIVE_PACKAGES.has(info.name))) return [];
+	return Object.entries(info.optionalDependencies).filter(([dn]) => dn.endsWith('-wasm32-wasi'));
+}
+
+// napi-rs names its per-platform packages `<prefix>-<platform>-<arch>[-<abi>]`.
+const NAPI_PLATFORM_PACKAGE = /^(.+)-(?:darwin|linux|win32|android|freebsd|openharmony)-[a-z0-9]+(?:-[a-z0-9]+)?$/;
+
+/**
+ * The napi-rs WebAssembly build a package publishes without listing it. Some packages
+ * (oxc-parser) list only the native platform packages, but their loader still falls back to
+ * `<prefix>-wasm32-wasi`. Returns that name and the platform packages' version range when the
+ * optional dependencies look like a napi-rs set without one, for the caller to look up.
+ */
+export function unlistedWasiBinding(info: { name?: string; optionalDependencies?: Record<string, string> }): [string, string] | null {
+	if (!info.optionalDependencies || (info.name && SHIMMED_NATIVE_PACKAGES.has(info.name))) return null;
+	const entries = Object.entries(info.optionalDependencies);
+	if (entries.some(([dn]) => dn.endsWith('-wasm32-wasi'))) return null;
+	let prefix: string | null = null;
+	let range: string | null = null;
+	for (const [dn, dr] of entries) {
+		const m = NAPI_PLATFORM_PACKAGE.exec(dn);
+		if (!m) continue;
+		if (prefix !== null && m[1] !== prefix) return null; // more than one native package: don't guess
+		prefix = m[1];
+		range = dr;
+	}
+	return prefix && range ? [`${prefix}-wasm32-wasi`, range] : null;
+}
+
+/** Whether the registry has `name@range` (for optional packages Lifo infers). */
+async function registryHas(state: InstallState, name: string, range: string): Promise<boolean> {
+	try {
+		await fetchPackageInfo(state.npmRegistry, name, range, state.signal);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** Extract into targetDir, link bins, and recurse into its dependencies. Deduped per target dir. */
 async function installInto(state: InstallState, name: string, range: string, targetDir: string): Promise<number> {
 	// Already present at a satisfying version → nothing to do.
@@ -479,7 +678,7 @@ async function installInto(state: InstallState, name: string, range: string, tar
 	if (state.vfs.exists(pjPath)) {
 		try {
 			const v = JSON.parse(state.vfs.readFileString(pjPath)).version as string;
-			if (satisfiesRange(v, range)) return 0;
+			if (satisfiesRange(v, range)) return completeInstalled(state, targetDir);
 		} catch { /* fall through and reinstall */ }
 	}
 	const existing = state.inFlight.get(targetDir);
@@ -490,14 +689,20 @@ async function installInto(state: InstallState, name: string, range: string, tar
 		const info = await fetchExtract(state, name, range, targetDir);
 		linkGlobalBins(state, info, targetDir);
 		let count = 1;
-		if (info.dependencies) {
+		const optional = boxOptionalDependencies(info);
+		const unlisted = optional.length === 0 ? unlistedWasiBinding(info) : null;
+		if (unlisted && await registryHas(state, unlisted[0], unlisted[1])) optional.push(unlisted);
+		const deps = [...requiredDependencies(info), ...optional];
+		const containingModules = targetDir.slice(0, -(name.length + 1));
+		for (const [pn, pr] of Object.entries(info.peerDependencies ?? {})) {
+			if (info.peerDependenciesMeta?.[pn]?.optional || deps.some(([dn]) => dn === pn)) continue;
+			state.peers.push({ name: pn, range: pr, from: containingModules });
+		}
+		if (deps.length > 0) {
 			const childModules = join(targetDir, 'node_modules');
 			const results = await Promise.all(
-				Object.entries(info.dependencies).map(([dn, dr]) =>
-					installDep(state, dn, dr, childModules).catch((e) => {
-						state.stderr.write(`  warn: could not install ${dn}: ${e instanceof Error ? e.message : String(e)}\n`);
-						return 0;
-					}),
+				deps.map(([dn, dr]) =>
+					installDep(state, dn, dr, childModules).catch((e) => warnFailed(state, dn, e)),
 				),
 			);
 			for (const n of results) count += n;
@@ -506,6 +711,45 @@ async function installInto(state: InstallState, name: string, range: string, tar
 	})();
 	state.inFlight.set(targetDir, p);
 	return p;
+}
+
+/**
+ * A package already in place: install whichever of its dependencies is missing, and check
+ * theirs, as npm checks the whole tree on every install. A download that failed in an earlier
+ * install, or a folder someone deleted, is put back by the next `npm install`, instead of
+ * "added 0 packages" with the app still failing on a missing module. Each package is checked
+ * once per install; one this install is extracting checks its own dependencies.
+ */
+async function completeInstalled(state: InstallState, dir: string): Promise<number> {
+	if (state.checked.has(dir) || state.inFlight.has(dir)) return 0;
+	state.checked.add(dir);
+	let deps: [string, string][];
+	try {
+		const info = JSON.parse(state.vfs.readFileString(join(dir, 'package.json'))) as Parameters<typeof requiredDependencies>[0] & { name?: string };
+		deps = [...requiredDependencies(info), ...boxOptionalDependencies(info)];
+	} catch {
+		return 0;
+	}
+	const childModules = join(dir, 'node_modules');
+	const results = await Promise.all(
+		deps
+			.filter(([dn]) => !state.failed.has(dn))
+			.map(([dn, dr]) => installDep(state, dn, dr, childModules).catch((e) => warnFailed(state, dn, e))),
+	);
+	return results.reduce((a, b) => a + b, 0);
+}
+
+/**
+ * After an install, walk the tree it left from `deps` down and install whatever is missing,
+ * so a package dropped along the way (a request that failed even after retries, two
+ * requesters racing) is installed now rather than found missing when the app starts.
+ */
+async function completeTree(state: InstallState, deps: [string, string][], base: string): Promise<number> {
+	state.checked.clear();
+	const results = await Promise.all(
+		deps.filter(([name]) => !state.failed.has(name)).map(([name, range]) => installDep(state, name, range, base).catch((e) => warnFailed(state, name, e))),
+	);
+	return results.reduce((a, b) => a + b, 0);
 }
 
 /** Ensure `name@range` is installed at the top-level, deduping concurrent claims. Returns installed version. */
@@ -526,7 +770,7 @@ async function ensureTop(state: InstallState, name: string, range: string): Prom
 			state.topVersions.set(name, meta.version);
 			return meta.version;
 		} catch (e) {
-			state.stderr.write(`  warn: could not install ${name}: ${e instanceof Error ? e.message : String(e)}\n`);
+			warnFailed(state, name, e);
 			return null;
 		}
 	})();
@@ -547,7 +791,7 @@ async function installDep(
 	requesterModulesDir: string,
 ): Promise<number> {
 	const res = findResolution(state, name, range, requesterModulesDir);
-	if (res.resolved) return 0;
+	if (res.resolved) return res.at ? completeInstalled(state, res.at) : 0;
 
 	if (res.conflict) {
 		// The nearest existing copy is incompatible; shadow it at the requester.
@@ -569,6 +813,8 @@ function printHelp(ctx: CommandContext): void {
 	ctx.stdout.write('Usage: npm <command> [args]\n\n');
 	ctx.stdout.write('Commands:\n');
 	ctx.stdout.write('  init [-y]                  create package.json\n');
+	ctx.stdout.write('  create <pkg> [args]        run create-<pkg> (e.g. npm create vite@latest my-app)\n');
+	ctx.stdout.write('  exec <pkg> [-- args]       run a package\'s binary (like npx)\n');
 	ctx.stdout.write('  install [pkg...] [-g] [-D] install packages\n');
 	ctx.stdout.write('  uninstall <pkg> [-g]       remove a package\n');
 	ctx.stdout.write('  list [-g]                  list installed packages\n');
@@ -673,12 +919,15 @@ async function npmInstall(ctx: CommandContext, registry: CommandRegistry, kernel
 		const results = await Promise.all(
 			Object.entries(allDeps).map(([name, range]) =>
 				installDep(state, name, range, targetBase).catch((e) => {
+					state.failed.add(name);
 					ctx.stderr.write(`npm ERR! ${name}: ${e instanceof Error ? e.message : String(e)}\n`);
 					return 0;
 				}),
 			),
 		);
 		for (const n of results) installed += n;
+		installed += await installPeers(state);
+		installed += await completeTree(state, Object.entries(allDeps), targetBase);
 	} else {
 		// Install specified packages
 		ctx.stdout.write('Installing packages...\n');
@@ -690,6 +939,7 @@ async function npmInstall(ctx: CommandContext, registry: CommandRegistry, kernel
 			const { name, version } = parsePackageSpec(spec);
 			try {
 				installed += await installDep(state, name, version || 'latest', targetBase);
+				installed += await installPeers(state);
 
 				// Update package.json for local installs
 				if (!isGlobal) {
@@ -723,6 +973,10 @@ async function npmInstall(ctx: CommandContext, registry: CommandRegistry, kernel
 				return 1;
 			}
 		}
+		installed += await completeTree(state, packages.map((spec) => {
+			const { name, version } = parsePackageSpec(spec);
+			return [name, version || 'latest'] as [string, string];
+		}), targetBase);
 	}
 
 	const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
@@ -852,9 +1106,32 @@ function readPkgVersion(vfs: VFS, pkgDir: string): string {
 	}
 }
 
+/**
+ * `npm run [flags] <script> [-- args]`. npm reads its own flags and gives the script the rest
+ * (npm 7+): -s/--silent leaves out the `> pkg@version script` lines, --if-present makes a
+ * missing script a success, and --ignore-scripts runs the script without its pre and post
+ * scripts. Other flags in front of the script name are npm config, which a box doesn't use.
+ */
+export function parseRunArgs(args: string[]): { scriptName?: string; extra: string[]; silent: boolean; ifPresent: boolean; ignoreScripts: boolean } {
+	const out = { scriptName: undefined as string | undefined, extra: [] as string[], silent: false, ifPresent: false, ignoreScripts: false };
+	for (let i = 0; i < args.length; i++) {
+		const a = args[i];
+		if (a === '--') {
+			out.extra.push(...args.slice(i + 1));
+			break;
+		}
+		if (a === '-s' || a === '--silent' || a === '--loglevel=silent') out.silent = true;
+		else if (a === '--loglevel' && args[i + 1] === 'silent') { out.silent = true; i++; }
+		else if (a === '--if-present') out.ifPresent = true;
+		else if (a === '--ignore-scripts') out.ignoreScripts = true;
+		else if (out.scriptName !== undefined) out.extra.push(a);
+		else if (!a.startsWith('-')) out.scriptName = a;
+	}
+	return out;
+}
+
 async function npmRun(ctx: CommandContext, shellExecute?: ShellExecuteFn, registry?: CommandRegistry, kernel?: Kernel): Promise<number> {
-	const args = ctx.args.slice(1);
-	const scriptName = args[0];
+	const { scriptName, extra, silent, ifPresent, ignoreScripts } = parseRunArgs(ctx.args.slice(1));
 
 	const pkg = readProjectPackageJson(ctx.vfs, ctx.cwd);
 	if (!pkg) {
@@ -876,6 +1153,7 @@ async function npmRun(ctx: CommandContext, shellExecute?: ShellExecuteFn, regist
 	}
 
 	if (!pkg.scripts || !pkg.scripts[scriptName]) {
+		if (ifPresent) return 0;
 		ctx.stderr.write(`npm ERR! Missing script: "${scriptName}"\n`);
 		if (pkg.scripts) {
 			ctx.stderr.write('\nAvailable scripts:\n');
@@ -891,23 +1169,20 @@ async function npmRun(ctx: CommandContext, shellExecute?: ShellExecuteFn, regist
 		registerLocalBins(ctx.vfs, ctx.cwd, registry, kernel);
 	}
 
-	// Arguments after the script name go to the script itself (npm 7+), minus a leading `--`.
-	let extra = args.slice(1);
-	if (extra[0] === '--') extra = extra.slice(1);
 	const quoted = extra.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`));
 
 	// Like npm, `pre<name>` runs first and `post<name>` after, each only if the one before succeeded.
 	const scripts = pkg.scripts;
 	const pre = scripts[`pre${scriptName}`];
-	if (pre !== undefined && !scriptName.startsWith('pre')) {
-		const code = await runPackageScript(ctx, pkg, `pre${scriptName}`, pre, [], shellExecute, registry);
+	if (pre !== undefined && !ignoreScripts && !scriptName.startsWith('pre')) {
+		const code = await runPackageScript(ctx, pkg, `pre${scriptName}`, pre, [], shellExecute, registry, silent);
 		if (code !== 0) return code;
 	}
-	const code = await runPackageScript(ctx, pkg, scriptName, scripts[scriptName], quoted, shellExecute, registry);
+	const code = await runPackageScript(ctx, pkg, scriptName, scripts[scriptName], quoted, shellExecute, registry, silent);
 	if (code !== 0) return code;
 	const post = scripts[`post${scriptName}`];
-	if (post !== undefined && !scriptName.startsWith('post')) {
-		return runPackageScript(ctx, pkg, `post${scriptName}`, post, [], shellExecute, registry);
+	if (post !== undefined && !ignoreScripts && !scriptName.startsWith('post')) {
+		return runPackageScript(ctx, pkg, `post${scriptName}`, post, [], shellExecute, registry, silent);
 	}
 	return 0;
 }
@@ -920,10 +1195,13 @@ async function runPackageScript(
 	extraArgs: string[],
 	shellExecute?: ShellExecuteFn,
 	registry?: CommandRegistry,
+	silent = false,
 ): Promise<number> {
 	const script = extraArgs.length > 0 ? `${body} ${extraArgs.join(' ')}` : body;
-	ctx.stdout.write(`\n> ${pkg.name || ''}@${pkg.version || '1.0.0'} ${name}\n`);
-	ctx.stdout.write(`> ${script}\n\n`);
+	if (!silent) {
+		ctx.stdout.write(`\n> ${pkg.name || ''}@${pkg.version || '1.0.0'} ${name}\n`);
+		ctx.stdout.write(`> ${script}\n\n`);
+	}
 
 	// For simple scripts (single command, no shell operators), invoke directly
 	// to avoid extra stack frames from shell.execute → interpreter chain
@@ -1160,9 +1438,43 @@ async function npmSearch(ctx: CommandContext): Promise<number> {
 	return 0;
 }
 
+// ─── npm create / npm init <initializer> / npm exec ───
+
+/**
+ * The package `npm init <initializer>` (and its alias `npm create`) runs, by npm's rules:
+ * `vite@latest` → `create-vite@latest`, `@scope/foo` → `@scope/create-foo`, `@scope` → `@scope/create`.
+ */
+export function initializerPackage(initializer: string): string {
+	const { name, version } = parsePackageSpec(initializer);
+	const ver = version ? `@${version}` : '';
+	if (name.startsWith('@')) {
+		const slash = name.indexOf('/');
+		if (slash === -1) return `${name}/create${ver}`;
+		return `${name.slice(0, slash)}/create-${name.slice(slash + 1)}${ver}`;
+	}
+	return `create-${name}${ver}`;
+}
+
+/**
+ * `npm create <initializer> [args]` / `npm init <initializer> [args]`: run `create-<initializer>`
+ * through npx, as npm does (`npm exec create-…`). Arguments after the initializer go to it; a
+ * lone `--` between them (`npm create vite@latest app -- --template react`) is dropped.
+ * Returns null when there's no initializer (plain `npm init` writes a package.json instead).
+ */
+function npmCreateArgs(args: string[]): string[] | null {
+	const rest = args.slice(1);
+	const at = rest.findIndex((a) => !a.startsWith('-'));
+	if (at === -1) return null;
+	const after = rest.slice(at + 1);
+	const dash = after.indexOf('--');
+	if (dash !== -1) after.splice(dash, 1);
+	return [initializerPackage(rest[at]), ...after];
+}
+
 // ─── Factory ───
 
 export function createNpmCommand(registry: CommandRegistry, shellExecute?: ShellExecuteFn, kernel?: Kernel): Command {
+	const npx = (ctx: CommandContext, args: string[]) => createNpxCommand(registry, shellExecute)({ ...ctx, args });
 	return async (ctx) => {
 		const subcommand = ctx.args[0];
 
@@ -1173,7 +1485,24 @@ export function createNpmCommand(registry: CommandRegistry, shellExecute?: Shell
 
 		switch (subcommand) {
 			case 'init':
+			case 'create':
+			case 'innit': {
+				const createArgs = npmCreateArgs(ctx.args);
+				if (createArgs) return npx(ctx, createArgs);
+				if (subcommand !== 'init') {
+					ctx.stderr.write('Usage: npm create <initializer> [args...]   (e.g. npm create vite@latest my-app)\n');
+					return 1;
+				}
 				return npmInit(ctx);
+			}
+			case 'exec':
+			case 'x': {
+				// npm exec <pkg> [-- args]: npx without the separator.
+				const args = ctx.args.slice(1);
+				const dash = args.indexOf('--');
+				if (dash !== -1) args.splice(dash, 1);
+				return npx(ctx, args);
+			}
 			case 'install':
 			case 'i':
 			case 'add':
@@ -1249,6 +1578,31 @@ function findBinScript(
 	}
 }
 
+/** The script of a command named `binName` from any package in `cwd`'s node_modules (npm's .bin). */
+function findLocalBinByName(vfs: VFS, cwd: string, binName: string): string | null {
+	const nmDir = join(cwd, 'node_modules');
+	if (!vfs.exists(nmDir)) return null;
+	const dirs: string[] = [];
+	try {
+		for (const entry of vfs.readdir(nmDir)) {
+			if (entry.name.startsWith('.')) continue;
+			if (!entry.name.startsWith('@')) { dirs.push(join(nmDir, entry.name)); continue; }
+			try {
+				for (const scoped of vfs.readdir(join(nmDir, entry.name))) dirs.push(join(nmDir, entry.name, scoped.name));
+			} catch { /* not a directory */ }
+		}
+	} catch {
+		return null;
+	}
+	for (const dir of dirs) {
+		try {
+			const bin = getBinEntries(JSON.parse(vfs.readFileString(join(dir, 'package.json'))))[binName];
+			if (bin) return resolve(dir, bin);
+		} catch { /* no package.json */ }
+	}
+	return null;
+}
+
 export function createNpxCommand(
 	registry: CommandRegistry,
 	shellExecute?: ShellExecuteFn,
@@ -1315,9 +1669,12 @@ export function createNpxCommand(
 		// The bin name to look for: if --package was used, spec is the bin name; otherwise derive from package name
 		const binName = explicitPkg ? spec : parsedName.split('/').pop()!;
 
-		// 1. Check local node_modules
+		// 1. Check local node_modules: the package itself, then (for a bare name) a command of
+		// that name from any installed package, as npm finds it in node_modules/.bin
+		// (`npx tsc` runs the project's typescript, not the registry's "tsc" package).
 		const localPkgDir = join(ctx.cwd, 'node_modules', parsedName);
 		let scriptPath = findBinScript(ctx.vfs, localPkgDir, binName);
+		if (!scriptPath && !explicitPkg && !version) scriptPath = findLocalBinByName(ctx.vfs, ctx.cwd, spec);
 
 		// 2. Check global modules
 		if (!scriptPath) {
@@ -1336,6 +1693,7 @@ export function createNpxCommand(
 						false, registry, createLimiter(INSTALL_CONCURRENCY),
 					);
 					await installDep(state, parsedName, version || 'latest', NPX_CACHE);
+					await installPeers(state);
 				} catch (e) {
 					ctx.stderr.write(`npx: could not install ${parsedName}: ${e instanceof Error ? e.message : String(e)}\n`);
 					return 1;
@@ -1398,7 +1756,7 @@ export async function npmInstallGlobal(
 			GLOBAL_MODULES, ctx.vfs, npmRegistry, ctx.signal, ctx.stdout, ctx.stderr,
 			true, registry, createLimiter(INSTALL_CONCURRENCY), kernel,
 		);
-		const installed = await installDep(state, packageName, 'latest', GLOBAL_MODULES);
+		const installed = await installDep(state, packageName, 'latest', GLOBAL_MODULES) + await installPeers(state);
 
 		const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
 		ctx.stdout.write(`\nadded ${installed} package${installed !== 1 ? 's' : ''} in ${elapsed}s\n`);

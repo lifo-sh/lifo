@@ -1,0 +1,25 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="activity-1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c2f38"/><stop offset="1" stop-color="#0a0b0f"/></linearGradient>
+    <linearGradient id="activity-2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.14"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="activity-3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.3"/><stop offset=".25" stop-color="#fff" stop-opacity="0"/><stop offset=".8" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.4"/></linearGradient>
+    <filter id="activity-4" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy=".5" stdDeviation=".45" flood-color="#000" flood-opacity=".28"/>
+      <feDropShadow dx="0" dy="1.6" stdDeviation="1.6" flood-color="#000" flood-opacity=".22"/>
+    </filter>
+    <clipPath id="activity-5"><path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z"/></clipPath>
+  </defs>
+  <path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z" fill="url(#activity-1)" filter="url(#activity-4)"/>
+  <g clip-path="url(#activity-5)"><defs>
+    <linearGradient id="activity-6" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#11141b"/><stop offset="1" stop-color="#05060a"/></linearGradient>
+    <linearGradient id="activity-7" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3ef08a" stop-opacity=".45"/><stop offset="1" stop-color="#3ef08a" stop-opacity="0"/></linearGradient>
+    <linearGradient id="activity-8" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2fe07a"/><stop offset=".6" stop-color="#9dff5e"/><stop offset="1" stop-color="#ffd84a"/></linearGradient>
+    <filter id="activity-9" x="-20%" y="-50%" width="140%" height="200%"><feGaussianBlur stdDeviation="1.1"/></filter>
+  </defs>
+  <rect x="11" y="13" width="42" height="36" rx="4.5" fill="url(#activity-6)" stroke="#ffffff" stroke-opacity=".08"/>
+  <g stroke="#ffffff" stroke-opacity=".07" stroke-width=".8"><path d="M11 22h42M11 31h42M11 40h42M21.5 13v36M32 13v36M42.5 13v36"/></g>
+  <path d="M13 41l5-3 4 2 4.5-10 4.5 6 4-13 4.5 11 3.5-4 4 4 4.5-2V49H13z" fill="url(#activity-7)"/>
+  <path d="M13 41l5-3 4 2 4.5-10 4.5 6 4-13 4.5 11 3.5-4 4 4 4.5-2" fill="none" stroke="url(#activity-8)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" filter="url(#activity-9)" opacity=".8"/>
+  <path d="M13 41l5-3 4 2 4.5-10 4.5 6 4-13 4.5 11 3.5-4 4 4 4.5-2" fill="none" stroke="url(#activity-8)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/><path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z" fill="url(#activity-2)"/></g>
+  <path d="M21.064 5.85H42.936C53.106 5.85 57.4 10.143999999999998 57.4 20.314V42.186C57.4 52.356 53.106 56.65 42.936 56.65H21.064C10.893999999999998 56.65 6.6 52.356 6.6 42.186V20.314C6.6 10.143999999999998 10.893999999999998 5.85 21.064 5.85Z" fill="none" stroke="url(#activity-3)" stroke-width=".7"/>
+</svg>

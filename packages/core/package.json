@@ -1,6 +1,6 @@
 {
   "name": "@lifo-sh/core",
-  "version": "0.10.41",
+  "version": "0.11.0",
   "description": "A tiny Linux-like OS in TypeScript for browsers, Node and serverless -- kernel, shell, VFS, and 60+ commands",
   "license": "MIT",
   "repository": {
@@ -50,8 +50,11 @@
     "prepublishOnly": "node ../../scripts/ensure-pnpm-publish.mjs && pnpm run build"
   },
   "dependencies": {
+    "@tybys/wasm-util": "^0.10.5",
     "acorn": "^8.17.0",
     "browser-metro": "1.5.26",
+    "fflate": "^0.8.3",
+    "sucrase": "^3.35.1",
     "ws": "^8.19.0"
   },
   "peerDependencies": {
@@ -64,6 +67,7 @@
   },
   "devDependencies": {
     "@types/ws": "^8.18.1",
+    "tsx": "^4.21.0",
     "typescript": "^5.7.0",
     "vite": "^6.0.0",
     "vite-plugin-dts": "^4.5.0",

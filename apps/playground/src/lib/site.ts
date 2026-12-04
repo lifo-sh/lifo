@@ -53,3 +53,24 @@ export function askSite(what: SiteQuestion, timeoutMs = 15_000): Promise<string 
     window.parent.postMessage({ type: 'lifo-site-ask', what }, site, [channel.port2]);
   });
 }
+
+let relay: Promise<string | null> | null = null;
+
+/**
+ * The network relay (Wisp) a page's guests reach the internet through: the Firefox example's,
+ * and the Nix guest's (lifo-pkg-nix). Framed from lifo.sh's box origin the framing page asks with
+ * the visitor's login; served on its own, this app's dev server has one. Null when there is none.
+ */
+export function relayUrl(): Promise<string | null> {
+  relay ??= (async () => {
+    if (SITE_ORIGIN) return askSite('wisp-token');
+    const res = await fetch('/api/wisp-token', { cache: 'no-store' }).catch(() => null);
+    if (!res?.ok) return null;
+    return ((await res.json()) as { url?: string }).url ?? null;
+  })();
+  // A failed or missing answer is asked again next time (a visitor may log in meanwhile).
+  void relay.then((url) => {
+    if (!url) relay = null;
+  });
+  return relay;
+}

@@ -1,0 +1,28 @@
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="settings-1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8d929c"/><stop offset="1" stop-color="#4b4f58"/></linearGradient>
+    <linearGradient id="settings-2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.3"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="settings-3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.6"/><stop offset=".25" stop-color="#fff" stop-opacity="0"/><stop offset=".8" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.3"/></linearGradient>
+    <filter id="settings-4" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy=".5" stdDeviation=".45" flood-color="#000" flood-opacity=".28"/>
+      <feDropShadow dx="0" dy="1.6" stdDeviation="1.6" flood-color="#000" flood-opacity=".22"/>
+    </filter>
+    <clipPath id="settings-5"><path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z"/></clipPath>
+  </defs>
+  <path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z" fill="url(#settings-1)" filter="url(#settings-4)"/>
+  <g clip-path="url(#settings-5)"><defs>
+    <linearGradient id="settings-6" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#d4d7de"/><stop offset="1" stop-color="#9ea3ad"/></linearGradient>
+    <linearGradient id="settings-7" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#f4f5f8"/><stop offset="1" stop-color="#a9adb6"/></linearGradient>
+    <radialGradient id="settings-8" cx=".5" cy=".35" r=".7"><stop offset="0" stop-color="#5c616c"/><stop offset="1" stop-color="#2c2f36"/></radialGradient>
+    <filter id="settings-9" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="1.3" stdDeviation="1.2" flood-color="#000" flood-opacity="0.4"/></filter>
+  </defs>
+  <g filter="url(#settings-9)">
+    <path d="M32.87 16.92L35.18 13.77L37.26 14.24L37.97 18.09L39.55 18.85L42.99 17.00L44.66 18.33L43.63 22.10L44.72 23.47L48.63 23.31L49.55 25.23L46.99 28.18L47.38 29.89L50.97 31.43L50.97 33.57L47.38 35.11L46.99 36.82L49.55 39.77L48.63 41.69L44.72 41.53L43.63 42.90L44.66 46.67L42.99 48.00L39.55 46.15L37.97 46.91L37.26 50.76L35.18 51.23L32.87 48.08L31.13 48.08L28.82 51.23L26.74 50.76L26.03 46.91L24.45 46.15L21.01 48.00L19.34 46.67L20.37 42.90L19.28 41.53L15.37 41.69L14.45 39.77L17.01 36.82L16.62 35.11L13.03 33.57L13.03 31.43L16.62 29.89L17.01 28.18L14.45 25.23L15.37 23.31L19.28 23.47L20.37 22.10L19.34 18.33L21.01 17.00L24.45 18.85L26.03 18.09L26.74 14.24L28.82 13.77L31.13 16.92Z" fill="url(#settings-6)"/>
+    <circle cx="32" cy="32.5" r="12.4" fill="#7c818c"/>
+    <circle cx="32" cy="32.5" r="11.5" fill="url(#settings-7)"/>
+    <circle cx="32" cy="32.5" r="5.6" fill="url(#settings-8)"/>
+    <circle cx="32" cy="32.5" r="5.6" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width=".6"/>
+  </g>
+  <g stroke="#6d717b" stroke-opacity=".45" stroke-width=".8" fill="none"><path d="M32 26v-4.5" transform="rotate(0 32 32.5)"/><path d="M32 26v-4.5" transform="rotate(60 32 32.5)"/><path d="M32 26v-4.5" transform="rotate(120 32 32.5)"/><path d="M32 26v-4.5" transform="rotate(180 32 32.5)"/><path d="M32 26v-4.5" transform="rotate(240 32 32.5)"/><path d="M32 26v-4.5" transform="rotate(300 32 32.5)"/></g><path d="M21.098 5.5H42.902C53.342 5.5 57.75 9.908 57.75 20.348V42.152C57.75 52.592 53.342 57 42.902 57H21.098C10.658 57 6.25 52.592 6.25 42.152V20.348C6.25 9.908 10.658 5.5 21.098 5.5Z" fill="url(#settings-2)"/></g>
+  <path d="M21.064 5.85H42.936C53.106 5.85 57.4 10.143999999999998 57.4 20.314V42.186C57.4 52.356 53.106 56.65 42.936 56.65H21.064C10.893999999999998 56.65 6.6 52.356 6.6 42.186V20.314C6.6 10.143999999999998 10.893999999999998 5.85 21.064 5.85Z" fill="none" stroke="url(#settings-3)" stroke-width=".7"/>
+</svg>

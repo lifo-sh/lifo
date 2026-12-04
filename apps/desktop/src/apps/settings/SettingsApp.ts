@@ -1,19 +1,22 @@
-// System Settings: appearance, wallpaper, Desktop & Dock, keyboard shortcuts, and about this box.
-// Changes apply immediately and are remembered in this browser.
+// System Settings: appearance, wallpaper, Desktop & Dock, login items (apps that open at startup),
+// keyboard shortcuts, and about this box.
+// Changes apply immediately and are kept in the box (~/Library/Preferences/lifo.desktop.json), so a
+// snapshot of the box carries them.
 
-import type { AppDefinition, AppContext, AppInstance } from '../../types';
+import type { AppContext, AppInstance } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
-import { APP_ICONS, GLYPHS, LIFO_MARK } from '../../icons';
+import { GLYPHS, LIFO_MARK } from '../../icons';
 import { h } from '../../core/ui';
 import { WALLPAPERS, type Appearance } from '../../core/settings';
 import { formatBytes, formatDuration } from '../../core/box';
 import { SHORTCUTS } from '../../core/shortcuts';
 
-type Pane = 'appearance' | 'wallpaper' | 'dock' | 'keyboard' | 'about';
+type Pane = 'appearance' | 'wallpaper' | 'dock' | 'login' | 'keyboard' | 'about';
 const PANES: { id: Pane; label: string; glyph: string; color: string }[] = [
   { id: 'appearance', label: 'Appearance', glyph: GLYPHS.palette, color: '#6366f1' },
   { id: 'wallpaper', label: 'Wallpaper', glyph: GLYPHS.image, color: '#0ea5e9' },
   { id: 'dock', label: 'Desktop & Dock', glyph: GLYPHS.dock, color: '#111827' },
+  { id: 'login', label: 'Login Items', glyph: GLYPHS.play, color: '#f97316' },
   { id: 'keyboard', label: 'Keyboard', glyph: GLYPHS.keyboard, color: '#6b7280' },
   { id: 'about', label: 'About', glyph: GLYPHS.info, color: '#16a34a' },
 ];
@@ -37,7 +40,21 @@ class SettingsInstance implements AppInstance {
     this.render();
   }
 
-  /** Opened again with a pane (e.g. "Change Wallpaper…"). */
+  /** The session keeps the pane it shows. */
+  saveState(): unknown {
+    return { pane: this.pane };
+  }
+
+  restoreState(state: unknown): void {
+    const pane = (state as { pane?: unknown } | undefined)?.pane;
+    if (typeof pane === 'string' && PANES.some((p) => p.id === pane)) this.pane = pane as Pane;
+  }
+
+  /** Launched again while open, with a pane (e.g. "Change Wallpaper…"). */
+  openArg(pane: string): void {
+    this.show(pane);
+  }
+
   show(pane: string): void {
     if (PANES.some((p) => p.id === pane)) {
       this.pane = pane as Pane;
@@ -125,6 +142,30 @@ class SettingsInstance implements AppInstance {
             this.row('Window positions', h('button', { class: 'lf-btn small', onclick: () => s.resetLayout() }, 'Forget'), 'New windows open centered again'),
           ),
         );
+      case 'login': {
+        const api = this.ctx.desktop;
+        const apps = api.apps.list().sort((a, b) => Number(b.launchAtStartup) - Number(a.launchAtStartup) || a.name.localeCompare(b.name));
+        return h(
+          'div',
+          {},
+          this.group(
+            this.row(
+              'Reopen windows',
+              this.toggle(s.get('reopenWindows'), (v) => s.set('reopenWindows', v)),
+              'When the desktop starts, the windows you left open come back, as they were',
+            ),
+          ),
+          h('p', { class: 'lf-muted' }, s.get('reopenWindows') ? 'These apps open the first time Lifo Desktop starts. After that the windows you left open come back instead, plus the apps you switched on here.' : 'These apps open when Lifo Desktop starts.'),
+          this.group(
+            ...apps.map((a) =>
+              this.row(
+                a.name,
+                this.toggle(a.launchAtStartup, (v) => api.apps.setLaunchAtStartup(a.id, v)),
+              ),
+            ),
+          ),
+        );
+      }
       case 'keyboard':
         return h(
           'div',
@@ -161,17 +202,7 @@ class SettingsInstance implements AppInstance {
   }
 }
 
-export const settingsDefinition: AppDefinition = {
-  id: 'settings',
-  name: 'System Settings',
-  icon: APP_ICONS.settings,
-  chrome: 'unified',
-  singleton: true,
-  size: { width: 720, height: 500 },
-  minSize: { width: 560, height: 360 },
-  createInstance: (ctx, arg) => new SettingsInstance(ctx, arg),
-};
-
-export function showSettingsPane(inst: AppInstance | null, pane: string): void {
-  if (inst instanceof SettingsInstance) inst.show(pane);
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  return new SettingsInstance(ctx, arg);
 }

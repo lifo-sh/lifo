@@ -5,8 +5,11 @@ fast, and it's also where its limits come from.
 
 ## What doesn't run
 
-- **Linux binaries.** No `apt`, `gcc`, `go`, `docker` or prebuilt executables. Tools come as
-  JavaScript or WebAssembly (`lifo install ffmpeg`, `esbuild-wasm`).
+- **Linux binaries.** No `gcc`, `go`, `docker` or prebuilt executables in the box itself. Tools
+  come as JavaScript or WebAssembly (`lifo install ffmpeg`, `esbuild-wasm`). Real Linux
+  programs can run, in preview, in a Linux guest compiled to WebAssembly that starts only when
+  it's used: Alpine and Debian with `apk` and `apt` (see [Linux packages](../build/linux.md)),
+  and prebuilt nixpkgs programs through `nix` (see [Nix packages](../build/nix.md)).
 - **Python, with limits.** `python3` is CPython on WebAssembly (Pyodide): the standard library,
   pure-Python packages from PyPI and the packages Pyodide builds (numpy, pandas, …). No
   native extensions beyond those, no subprocesses or threads, and the first run downloads

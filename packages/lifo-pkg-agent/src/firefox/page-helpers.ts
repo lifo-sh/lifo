@@ -110,6 +110,8 @@ export function installHelpers(): string {
       title: d?.title || '',
       loading: !!browser().webProgress?.isLoadingDocument,
       ready: d?.readyState || '',
+      // Firefox's own error page ("Problem loading page"): its code, e.g. connectionFailure.
+      error: /^about:(neterror|certerror)/.test(d?.documentURI || '') ? /[?&]e=([^&]*)/.exec(d.documentURI)?.[1] || 'error' : '',
       scrollY: Math.round(wv?.scrollY || 0),
       viewport: wv?.innerHeight || 0,
       height: d?.documentElement?.scrollHeight || 0,

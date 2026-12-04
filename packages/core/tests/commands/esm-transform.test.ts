@@ -11,6 +11,19 @@ function noEsmSyntax(out: string): boolean {
 }
 
 describe('transformEsmToCjs', () => {
+  it('re-exports a namespace under one name (export * as X from)', () => {
+    // yoctocolors' index.js, which execa loads.
+    const out = transformEsmToCjs(`export * from './base.js';\nexport * as default from './base.js';\nexport * as 'odd name' from "./x.js";`);
+    expect(out).not.toMatch(/export\s*\*/);
+    const exports: Record<string, unknown> = {};
+    const base = { red: () => 'r' };
+    const x = { y: 1 };
+    new Function('exports', 'require', out)(exports, (m: string) => (m === './base.js' ? base : x));
+    expect(exports.red).toBe(base.red);
+    expect(exports.default).toBe(base);
+    expect(exports['odd name']).toBe(x);
+  });
+
   it('transforms a plain default + named imports', () => {
     const out = transformEsmToCjs(`import fs from "fs/promises";\nimport { a, b as c } from "m";\nexport const x = 1;`);
     expect(out).toContain('require("fs/promises")');
@@ -85,4 +98,102 @@ describe('transformEsmToCjs', () => {
     expect(out).toContain('require("y")');
     expect(noEsmSyntax(out)).toBe(true);
   });
+
+  describe('import attributes', () => {
+    // Runs transformed code with a require that serves `mods`, returning module.exports.
+    function run(src: string, mods: Record<string, unknown>): Record<string, unknown> {
+      const out = transformEsmToCjs(src);
+      const module = { exports: {} as Record<string, unknown> };
+      new Function('exports', 'require', 'module', out)(module.exports, (m: string) => {
+        if (!(m in mods)) throw new Error(`unexpected require(${m})`);
+        return mods[m];
+      }, module);
+      return module.exports;
+    }
+
+    it('imports a JSON file whole (nitro runtime/meta.mjs)', () => {
+      const pkg = { name: 'nitro', version: '3.0.0' };
+      const exports = run(
+        `import { fileURLToPath } from "node:url";\nimport packageJson from "../../package.json" with { type: "json" };\nexport const version = packageJson.version;\n`,
+        { 'node:url': { fileURLToPath: () => '' }, '../../package.json': pkg },
+      );
+      expect(exports.version).toBe('3.0.0');
+    });
+
+    it('gives a JSON default import the file itself, even with a "default" key', () => {
+      const json = { default: 'not me', other: 1 };
+      expect(run(`import data from './data.json' with { type: 'json' };\nexport default data;`, { './data.json': json })).toBe(json);
+      expect(run(`import * as ns from "./data.json" with { "type": "json" };\nexport default ns;`, { './data.json': json })).toEqual({ default: json });
+    });
+
+    it('accepts the older assert form and minified spacing', () => {
+      const json = { v: 2 };
+      expect(run(`import a from "./a.json" assert { type: "json" };\nexport default a;`, { './a.json': json })).toBe(json);
+      expect(run(`import a from"./a.json"with{type:"json"};export default a;`, { './a.json': json })).toBe(json);
+    });
+
+    it('drops attributes from other imports and re-exports', () => {
+      const exports = run(
+        `import "./side.js" with { type: "x" };\nimport { a } from "./m.js" with { type: "x" };\nexport { b } from "./m.js" with { type: "x" };\nexport * from "./n.js" with { type: "x" };\nexport const c = a;`,
+        { './side.js': {}, './m.js': { a: 1, b: 2 }, './n.js': { d: 4 } },
+      );
+      expect(exports).toMatchObject({ b: 2, c: 1, d: 4 });
+    });
+
+    it('leaves import-like text inside strings alone', () => {
+      const out = transformEsmToCjs(`const s = 'import x from "y" with { type: "json" }';\nexport { s };`);
+      expect(out).toContain(`'import x from "y" with { type: "json" }'`);
+    });
+  });
 });
+
+describe('transformEsmToCjs: wrapper-parameter names (Vite 8, oxc-parser)', () => {
+	it('leaves a nested `let exports` alone instead of hoisting it as var', () => {
+		// Vite 8's module-runner: a block-scoped `exports` inside an `if`, and another one in
+		// the enclosing method. As `var` the inner one clashed with the outer `let`.
+		const src = [
+			'export class Runner {',
+			'\tasync run(r) {',
+			'\t\tif (r.ext) {',
+			'\t\t\tlet exports = await r.load();',
+			'\t\t\treturn exports;',
+			'\t\t}',
+			'\t\tlet meta = 1, exports = Object.create(null);',
+			'\t\treturn exports;',
+			'\t}',
+			'}',
+		].join('\n');
+		const out = transformEsmToCjs(src);
+		expect(out).toContain('let exports = await r.load();');
+		expect(() => new Function('exports', 'require', 'module', out)).not.toThrow();
+	});
+
+	it('still turns a module-level declaration of a wrapper name into var', () => {
+		const out = transformEsmToCjs('const __dirname = "/x";\nexport const a = __dirname;');
+		expect(out).toContain('var __dirname = "/x"');
+		expect(() => new Function('exports', 'require', 'module', '__filename', '__dirname', out)).not.toThrow();
+	});
+
+	it('handles a trailing comma in `export { … } from`', () => {
+		const out = transformEsmToCjs('export {\n  ParseResult,\n  Severity,\n} from "./bindings.js";');
+		expect(out).not.toContain("exports, ''");
+		expect(out).toContain("'Severity'");
+		expect(() => new Function('exports', 'require', 'module', out)).not.toThrow();
+	});
+
+  it('reads a slash after a call as division, not a regex (Claude Code cli.js)', () => {
+    // `getTime()/1000` and, a kilobyte later on the same line, "https://…": scanned as a regex
+    // from the first slash to the second, the candidate compiled and the masker lost sync, so
+    // later imports stayed as import statements.
+    const filler = 'x'.repeat(1200);
+    const src = `var W=new Date().getTime()/1000;var F="${filler}";var U="https://example.com/x";\nimport{randomUUID as R}from"crypto";export const v=W>0&&typeof R;`;
+    const out = transformEsmToCjs(src);
+    expect(out).toContain('require("crypto")');
+    expect(noEsmSyntax(out)).toBe(true);
+    // After a control statement's condition, a slash still starts a regex.
+    const re = transformEsmToCjs(`if(a)/["']/.test(b);\nimport x from "y";`);
+    expect(re).toContain('require("y")');
+    expect(re).toContain(`/["']/.test(b)`);
+  });
+});
+

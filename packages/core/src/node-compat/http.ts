@@ -4,7 +4,37 @@ import { Buffer } from './buffer.js';
 import type { VirtualRequestHandler, VirtualResponse } from '../kernel/index.js';
 import { makeProxyingFetch } from './proxy-fetch.js';
 import type { ActivityTracker } from './activity.js';
+import { bindToRun } from './host-rejections.js';
 import { dispatchRequest, LIFO_HEADER } from '../kernel/network/dispatch.js';
+
+type HeaderValue = string | number | string[];
+/** What Node's writeHead/setHeaders take: an object, a flat [name, value, …] list, [name, value] pairs, a Headers or a Map. */
+type HeaderInput = Record<string, HeaderValue> | Array<string | string[]> | Headers | Map<string, HeaderValue>;
+
+/** The headers as [name, value] entries; a name given more than once collects its values. */
+function headerEntries(input: HeaderInput): Array<[string, string | string[]]> {
+  const out = new Map<string, string | string[]>();
+  const add = (name: string, value: unknown) => {
+    const v = Array.isArray(value) ? value.map(String) : String(value);
+    const key = name.toLowerCase();
+    const prev = out.get(key);
+    if (prev === undefined) out.set(key, v);
+    else out.set(key, ([] as string[]).concat(prev, v));
+  };
+  if (Array.isArray(input)) {
+    if (input.length > 0 && Array.isArray(input[0])) for (const pair of input as string[][]) add(pair[0], pair[1]);
+    else for (let i = 0; i + 1 < input.length; i += 2) add(String(input[i]), input[i + 1]);
+  } else if (typeof Headers !== 'undefined' && input instanceof Headers) {
+    const cookies = typeof input.getSetCookie === 'function' ? input.getSetCookie() : [];
+    input.forEach((value, name) => { if (name !== 'set-cookie' || cookies.length === 0) add(name, value); });
+    if (cookies.length > 0) out.set('set-cookie', cookies);
+  } else if (input instanceof Map) {
+    for (const [name, value] of input) add(name, value);
+  } else {
+    for (const [name, value] of Object.entries(input)) if (value !== undefined) add(name, value);
+  }
+  return [...out];
+}
 
 /**
  * @deprecated `_donePromise` now lives on `VirtualResponse` itself, so this
@@ -81,8 +111,19 @@ class IncomingMessage extends EventEmitter {
     this.connection = socketStub;
   }
 
-  setEncoding(_enc: string): this {
+  private _encoding: string | null = null;
+
+  /** As in Node: 'data' then carries strings in this encoding instead of Buffers. */
+  setEncoding(enc?: string): this {
+    this._encoding = enc || 'utf8';
     return this;
+  }
+
+  /** Hands a response body to 'data' listeners: a Buffer, as in Node, or a string after setEncoding(). */
+  _deliver(bytes: Uint8Array): void {
+    if (!bytes.length) return;
+    const buf = Buffer.from(bytes);
+    this.emit('data', this._encoding ? buf.toString(this._encoding as BufferEncoding) : buf);
   }
 
   // Stream-like methods that middleware may call
@@ -103,6 +144,33 @@ class IncomingMessage extends EventEmitter {
   /** Socket-idle-timeout stub — fetch-nodeshim calls res.setTimeout(0). */
   setTimeout(_ms: number, _cb?: () => void): this {
     return this;
+  }
+
+  /** The body chunks emitted so far, so pipe() can deliver a body that went by before it was called. */
+  private _received: (Uint8Array | string)[] = [];
+
+  emit(event: string, ...args: unknown[]): boolean {
+    if (event === 'data') this._received.push(args[0] as Uint8Array | string);
+    return super.emit(event, ...args);
+  }
+
+  /**
+   * Readable#pipe: write the body into `dest` and end it (unless `{ end: false }`). Proxies
+   * stream the request into the upstream request with it (http-proxy, in Vite's `server.proxy`:
+   * `req.pipe(proxyReq)`). Middleware often awaits before piping, by which time the body (emitted
+   * a microtask after 'request') has gone by, so what was already emitted is written first.
+   */
+  pipe<T extends { write(chunk: Uint8Array | string): unknown; end(): unknown; emit?(event: string, ...args: unknown[]): unknown }>(dest: T, opts: { end?: boolean } = {}): T {
+    for (const chunk of this._received) dest.write(chunk);
+    const end = opts.end !== false;
+    if (this.complete) {
+      if (end) dest.end();
+    } else {
+      this.on('data', (chunk: unknown) => dest.write(chunk as Uint8Array | string));
+      if (end) this.on('end', () => dest.end());
+    }
+    dest.emit?.('pipe', this);
+    return dest;
   }
 
   // Node's IncomingMessage is a Readable, so it's async-iterable — servers read
@@ -143,14 +211,6 @@ class ClientRequest extends EventEmitter {
     this.protocol = protocol;
     this.fetchImpl = fetchImpl;
     if (cb) this.on('response', cb as (...args: unknown[]) => void);
-
-    // In flight until the response has been handed over, so the node run that made the
-    // request doesn't end before the program reads it (activity.ts).
-    const done = activity?.begin();
-    // Defer the actual fetch
-    queueMicrotask(() => {
-      this.execute().finally(() => done?.());
-    });
   }
 
   write(data: string | Uint8Array): boolean {
@@ -158,9 +218,24 @@ class ClientRequest extends EventEmitter {
     return true;
   }
 
+  private _sent = false;
+
+  /**
+   * Send the request, as in Node: the body is everything written by now. Sending earlier (when
+   * http.request() returned) dropped bodies that arrive later, like a proxy's
+   * `req.pipe(proxyReq)` (Vite's server.proxy): the upstream got an empty POST.
+   */
   end(data?: string | Uint8Array): void {
     if (data != null) this._chunks.push(data);
+    if (this._sent) return;
+    this._sent = true;
     this.emit('finish');
+    // In flight until the response has been handed over, so the node run that made the
+    // request doesn't end before the program reads it (activity.ts).
+    const done = this.activity?.begin();
+    queueMicrotask(() => {
+      this.execute().finally(() => done?.());
+    });
   }
 
   private _chunks: Array<string | Uint8Array> = [];
@@ -287,8 +362,9 @@ class ClientRequest extends EventEmitter {
         const msg = new IncomingMessage(res.statusCode, 'OK', res.headers);
         this.emit('response', msg);
 
+        // The bytes, not the text view: a binary or gzip body doesn't survive a UTF-8 round trip.
         queueMicrotask(() => {
-          msg.emit('data', res.body);
+          msg._deliver(res.bodyBytes);
           msg.emit('end');
         });
         return;
@@ -325,8 +401,7 @@ class ClientRequest extends EventEmitter {
 
       // Deliver bytes (Buffer), not text — binary downloads (tarballs, wasm)
       // are corrupted by a UTF-8 round-trip.
-      const buf = Buffer.from(new Uint8Array(await resp.arrayBuffer()));
-      msg.emit('data', buf);
+      msg._deliver(new Uint8Array(await resp.arrayBuffer()));
       msg.emit('end');
     } catch (e) {
       // Defer on a MACROTASK (like Node's async error delivery). Emitting
@@ -349,6 +424,8 @@ class ServerResponse extends EventEmitter {
   statusCode = 200;
   statusMessage = 'OK';
   headersSent = false;
+  /** Node's sent head (a string once writeHead has run), null before. */
+  _header: string | null = null;
   finished = false;
   destroyed = false;
   writableEnded = false;
@@ -391,9 +468,9 @@ class ServerResponse extends EventEmitter {
     this.socket = sock;
   }
 
-  writeHead(statusCode: number, reasonOrHeaders?: string | Record<string, string | string[]>, headers?: Record<string, string | string[]>): this {
+  writeHead(statusCode: number, reasonOrHeaders?: string | HeaderInput, headers?: HeaderInput): this {
     this.statusCode = statusCode;
-    let h: Record<string, string | string[]> | undefined;
+    let h: HeaderInput | undefined;
     if (typeof reasonOrHeaders === 'string') {
       this.statusMessage = reasonOrHeaders;
       h = headers;
@@ -401,11 +478,17 @@ class ServerResponse extends EventEmitter {
       h = reasonOrHeaders;
     }
     if (h) {
-      for (const [k, v] of Object.entries(h)) {
-        this._headers[k.toLowerCase()] = v;
-      }
+      for (const [k, v] of headerEntries(h)) this._headers[k.toLowerCase()] = v;
     }
     this.headersSent = true;
+    // Node's record of the sent head; middleware (compression, finalhandler) checks it.
+    this._header = `HTTP/1.1 ${this.statusCode} ${this.statusMessage || ''}\r\n`;
+    return this;
+  }
+
+  /** Node 18.15+: several headers at once, from a Headers or a Map (srvx sends Start's this way). */
+  setHeaders(headers: HeaderInput): this {
+    for (const [k, v] of headerEntries(headers)) this._headers[k.toLowerCase()] = v;
     return this;
   }
 
@@ -447,13 +530,29 @@ class ServerResponse extends EventEmitter {
     return this;
   }
 
+  /**
+   * Sends the head now, through writeHead as in Node, so code hooked on writeHead (the
+   * `compression` middleware adds Content-Encoding and Vary there) runs while headers can still
+   * be set. Next.js flushes before its first chunk and ignores setHeader once headersSent is true.
+   */
   flushHeaders(): void {
+    if (!this.headersSent) this._implicitHeader();
     this.headersSent = true;
   }
 
-  write(data: string | Uint8Array): boolean {
-    this._chunks.push(typeof data === 'string' ? this._enc.encode(data) : data);
+  /** Node's write(chunk[, encoding][, callback]): the callback runs once the chunk is taken. */
+  write(data: string | Uint8Array, encodingOrCb?: string | ((err?: Error | null) => void), cb?: (err?: Error | null) => void): boolean {
+    const encoding = typeof encodingOrCb === 'string' ? encodingOrCb : undefined;
+    const done = typeof encodingOrCb === 'function' ? encodingOrCb : cb;
+    if (!this.headersSent) this._implicitHeader();
+    this._chunks.push(typeof data === 'string' ? (encoding && encoding !== 'utf8' && encoding !== 'utf-8' ? Buffer.from(data, encoding as BufferEncoding) : this._enc.encode(data)) : data);
+    if (done) queueMicrotask(() => done(null));
     return true;
+  }
+
+  /** Node-internal: send the head with the current status (middleware such as `compression` calls it). */
+  _implicitHeader(): void {
+    this.writeHead(this.statusCode);
   }
 
   private _enc = new TextEncoder();
@@ -592,18 +691,23 @@ class Server extends EventEmitter {
         req.emit('end');
       });
     };
-    this.portRegistry.set(port, handler);
+    // A request runs on behalf of this server's program, whoever sent it (host-rejections.ts).
+    this.portRegistry.set(port, bindToRun(handler));
 
     // WebSocket upgrade delivery (e.g. Vite's HMR server attaches an
     // 'upgrade' listener and runs the ws frame protocol over the socket).
-    getUpgradeHandlers(this.portRegistry).set(port, (req, socket, head) => {
+    const upgrade: UpgradeHandler = (req, socket, head) => {
       if (this.listenerCount('upgrade') === 0) return false;
       const msg = new IncomingMessage(0, '', req.headers);
       msg.method = req.method;
       msg.url = req.url;
+      // As in Node, the request's socket is the upgraded one (Next.js hands req.socket, not the
+      // socket argument, to its WebSocket server for the HMR connection).
+      Object.assign(msg, { socket, connection: socket });
       this.emit('upgrade', msg, socket, head);
       return true;
-    });
+    };
+    getUpgradeHandlers(this.portRegistry).set(port, bindToRun(upgrade));
 
     // Track this server
     this._activeServers.push(this);
@@ -754,10 +858,18 @@ export function createHttp(
     return req;
   }
 
-  function httpCreateServer(requestHandler?: (req: unknown, res: unknown) => void): Server {
+  // Node's createServer([options][, requestListener]): the options come first when given
+  // (Next.js 16.5 passes { maxHeaderSize }). They are server tuning a box has no use for, so
+  // only the listener is kept; registering the options object as one broke every request
+  // ("fn.apply is not a function").
+  type RequestListener = (req: unknown, res: unknown) => void;
+  function httpCreateServer(optionsOrListener?: object | RequestListener, maybeListener?: RequestListener): Server {
     if (!portRegistry) {
       throw new Error('http.createServer() is not supported in Lifo');
     }
+    const requestHandler = typeof optionsOrListener === 'function'
+      ? (optionsOrListener as RequestListener)
+      : typeof maybeListener === 'function' ? maybeListener : undefined;
     return new Server(portRegistry, activeServers, requestHandler);
   }
 

@@ -42,7 +42,8 @@ lifo remove ffmpeg
 `lifo install x` tries `lifo-pkg-x` first, then `x`. Published packages include `git`,
 `ffmpeg` (WebAssembly), `nano`, `vi`, `less`, `man`, `cal`, `bc` and `fastfetch`, plus
 [`python`](python.md) (CPython via Pyodide, with `pip`). `git`, `vi`, `nano`, `less` and
-`python` are already there in `lifo-sh` and in the boxes on lifo.sh.
+`python` are already there in `lifo-sh` and in the boxes on lifo.sh. `bun` (Bun's CLI on the
+box's npm and node, with `bunx`) is a package too, `lifo-pkg-bun`, included in `lifo-sh`.
 
 In your own boxes, register a package's command directly:
 
@@ -50,6 +51,24 @@ In your own boxes, register a package's command directly:
 import gitCommand from 'lifo-pkg-git';   // npm install lifo-pkg-git
 box.commands.register('git', gitCommand);
 ```
+
+## Package adapters
+
+Some npm packages pick a native-only path by default. An adapter fits such a package to a box
+without changing it on disk: it can rewrite a module's source as `node` loads it, and give a
+program environment defaults. Core has none built in; register the ones you want once per page,
+worker or process:
+
+```js
+import { registerPackageAdapter } from '@lifo-sh/core';
+import nextAdapter from 'lifo-adapter-next';   // npm install lifo-adapter-next
+registerPackageAdapter(nextAdapter);
+```
+
+`lifo-adapter-next` runs Next.js 16 with webpack, because Turbopack is native only (without it,
+`next dev` stops with Next's own "Turbopack is not supported on this platform"). It also carries
+a project's `turbopack.rules` loaders over to webpack, which is how create-next-app sets up
+Tailwind. The playground and `lifo-sh` register it.
 
 ## Writing a Lifo package
 
@@ -78,6 +97,10 @@ export default async function hello(ctx) {
 ```
 
 `ctx` gives the command its `args`, `env`, `cwd`, `stdin`, `stdout`, `stderr`, `signal` and
-the box's filesystem (`vfs`). While developing, `lifo link <path>` makes a local package's
+the box's filesystem (`vfs`).
+
+Once installed, a package's files load from the box, so a build can split into chunks.
+`@lifo-sh/core` is the core already running the box. Other packages it imports load from
+`LIFO_CDN` (esm.sh), so bundle the ones whose exact version matters. While developing, `lifo link <path>` makes a local package's
 commands available without publishing; `lifo unlink <name>` removes the link. Publish to npm
 with the `lifo-pkg` keyword and `lifo search` finds it.

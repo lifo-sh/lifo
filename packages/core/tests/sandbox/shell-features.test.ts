@@ -250,4 +250,23 @@ describe('npm scripts', () => {
 		const args = await box.commands.run('cd /home/user/p && npm run args -- --flag "two words"');
 		expect(args.stdout).toMatch(/^got --flag two words$/m);
 	});
+
+	it('takes npm run flags: --silent, --ignore-scripts and --if-present', async () => {
+		const box = await Sandbox.create();
+		await box.fs.mkdir('/home/user/p', { recursive: true });
+		await box.fs.writeFile('/home/user/p/package.json', JSON.stringify({
+			name: 'p',
+			scripts: { prebuild: 'echo PRE', build: 'echo BUILD', postbuild: 'echo POST' },
+		}));
+		const silent = await box.commands.run('cd /home/user/p && npm run -s build');
+		expect(silent.stdout).toBe('PRE\nBUILD\nPOST\n');
+		const alone = await box.commands.run('cd /home/user/p && npm run --silent --ignore-scripts build -- --flag');
+		expect(alone.stdout).toBe('BUILD --flag\n');
+		const after = await box.commands.run('cd /home/user/p && npm run build --silent');
+		expect(after.stdout).toBe('PRE\nBUILD\nPOST\n');
+		const missing = await box.commands.run('cd /home/user/p && npm run --if-present lint');
+		expect(missing.exitCode).toBe(0);
+		expect(missing.stderr).toBe('');
+		expect((await box.commands.run('cd /home/user/p && npm run lint')).exitCode).toBe(1);
+	});
 });

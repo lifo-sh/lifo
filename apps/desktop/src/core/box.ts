@@ -3,8 +3,9 @@
 // started, the Browser shows the servers it runs. Each Terminal tab gets its own shell over the
 // same kernel (like a new tab in a real terminal app). Files persist in IndexedDB.
 
-import { Sandbox, Shell, ServiceWorkerBridge } from '@lifo-sh/core';
+import { Sandbox, Shell, ServiceWorkerBridge, registerPackageAdapter } from '@lifo-sh/core';
 import type { CommandRegistry, ITerminal } from '@lifo-sh/core';
+import nextAdapter from 'lifo-adapter-next';
 
 // Lifo packages that come with the desktop, loaded on first use (like lifo-sh and lifo.sh).
 const DEFAULT_PACKAGES: Record<string, () => Promise<{ default: (ctx: never) => Promise<number> }>> = {
@@ -30,6 +31,9 @@ export class DesktopBox {
   private constructor(readonly sandbox: Sandbox) {}
 
   static async create(): Promise<DesktopBox> {
+    // Next.js runs with webpack in a box (Turbopack has no WebAssembly build), its turbopack.rules
+    // carried over: the same adapter the playground registers (apps/playground/src/lib/box-commands.ts).
+    registerPackageAdapter(nextAdapter);
     const sandbox = await Sandbox.create({ persist: true, cwd: HOME });
     const registry = sandbox.shell.getRegistry();
     for (const [name, load] of Object.entries(DEFAULT_PACKAGES)) {
@@ -165,7 +169,7 @@ processes and servers. Nothing is sent to a server.
 Shortcuts (Option is ⌥):
 ⌥Space Spotlight · ⌥Tab switch apps · ⌥W close window · ⌥Q quit app · ⌥N new window · ⌥M minimize · F3 show all windows
 
-Your files are kept in this browser (IndexedDB). Lifo menu → Download Snapshot saves them as a file.
+Your files are kept in this browser (IndexedDB). Lifo menu → Save Snapshot… saves them as a file, with your settings and open windows.
 `;
 
 export function formatBytes(n: number): string {

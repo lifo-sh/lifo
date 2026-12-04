@@ -269,3 +269,25 @@ describe('positional parameters', () => {
     expect(getOutput().trim()).toBe('hello world');
   });
 });
+
+describe('backslash inside double quotes', () => {
+  // As in sh: \$, \\ and \` are literal inside double quotes, and the text around them is
+  // still expanded. "\$?" reaching a command as $? is how `debian -c "...; echo \$?"` asks
+  // the command's own shell for the status.
+  const cases: Array<[string, string]> = [
+    [String.raw`echo "x\$HOME"`, 'x$HOME'],
+    [String.raw`echo "a\$?b"`, 'a$?b'],
+    [String.raw`echo "\$HOME is $HOME"`, '$HOME is /home/user'],
+    [String.raw`echo "\\$HOME"`, '\\/home/user'],
+    [String.raw`echo "\`" "\"" "\a"`, '` " \\a'],
+    [String.raw`echo "\$(echo hi)" "$(echo hi)"`, '$(echo hi) hi'],
+    [String.raw`echo "\$"`, '$'],
+  ];
+  for (const [line, out] of cases) {
+    it(line, async () => {
+      const { interpreter, getOutput } = createTestShell();
+      await interpreter.executeLine(line);
+      expect(getOutput()).toBe(out + '\n');
+    });
+  }
+});

@@ -1,4 +1,5 @@
 import type { Command } from '../commands/types.js';
+import type { CommandFallback } from '../commands/registry.js';
 import type { Kernel } from '../kernel/index.js';
 import type { SnapshotMetadata } from '../kernel/vfs/snapshot.js';
 import type { Shell } from '../shell/Shell.js';
@@ -94,6 +95,11 @@ export interface CommandResult {
 export interface SandboxCommands {
   run(cmd: string, options?: RunOptions): Promise<CommandResult>;
   register(name: string, handler: Command): void;
+  /**
+   * Resolve names no command is registered for (see CommandRegistry.addFallback). Returns the
+   * function that removes it.
+   */
+  fallback(resolver: CommandFallback): () => void;
 }
 
 // ─── SandboxFs ───

@@ -11,11 +11,21 @@ const AgentExample = lazy(() => import('@/examples/agent'));
 const HttpExample = lazy(() => import('@/examples/http'));
 const ExpressExample = lazy(() => import('@/examples/express'));
 const NpmExample = lazy(() => import('@/examples/npm'));
+const BunExample = lazy(() => import('@/examples/bun'));
 const ExplorerExample = lazy(() => import('@/examples/explorer'));
 const FfmpegExample = lazy(() => import('@/examples/ffmpeg'));
 const PythonExample = lazy(() => import('@/examples/python'));
+const AlpineExample = lazy(() => import('@/examples/alpine'));
+const DebianExample = lazy(() => import('@/examples/debian'));
+const NixExample = lazy(() => import('@/examples/nix'));
 const ViteReactExample = lazy(() => import('@/examples/vite-react'));
 const ViteReactTsExample = lazy(() => import('@/examples/vite-react-ts'));
+const NextAppExample = lazy(() => import('@/examples/next-app'));
+const ClaudeCodeExample = lazy(() => import('@/examples/claude-code'));
+const CreateNextAppExample = lazy(() => import('@/examples/create-next-app'));
+const StaticAssetsExample = lazy(() => import('@/examples/static-assets'));
+const TanStackStartExample = lazy(() => import('@/examples/tanstack-start'));
+const CreateTanStackExample = lazy(() => import('@/examples/create-tanstack'));
 const CreateViteExample = lazy(() => import('@/examples/create-vite'));
 const TinbaseExample = lazy(() => import('@/examples/tinbase'));
 const LifoNewsExample = lazy(() => import('@/examples/lifo-news'));
@@ -52,11 +62,18 @@ export const examples: ExampleConfig[] = [
   { id: 'http', label: 'HTTP Server', group: 'Examples', Component: HttpExample },
   { id: 'explorer', label: 'File Explorer', group: 'Examples', Component: ExplorerExample },
   { id: 'npm', label: 'npm', group: 'Examples', Component: NpmExample },
+  { id: 'bun', label: 'Bun', group: 'Examples', Component: BunExample },
+  { id: 'claude-code', label: 'Claude Code', group: 'Examples', Component: ClaudeCodeExample },
   { id: 'cli', label: 'CLI (Node.js)', group: 'Examples', hideCode: true, Component: CliExample },
   // ── Real-World Stacks ──
+  { id: 'create-vite', label: 'create-vite (1:1)', group: 'Real-World Stacks', subgroup: 'Frontend', Component: CreateViteExample },
   { id: 'vite-react', label: 'Vite with React', group: 'Real-World Stacks', subgroup: 'Frontend', Component: ViteReactExample },
   { id: 'vite-react-ts', label: 'Vite with React + TS', group: 'Real-World Stacks', subgroup: 'Frontend', Component: ViteReactTsExample },
-  { id: 'create-vite', label: 'create-vite (1:1)', group: 'Real-World Stacks', subgroup: 'Frontend', Component: CreateViteExample },
+  { id: 'create-next-app', label: 'create-next-app (1:1)', group: 'Real-World Stacks', subgroup: 'Frontend', Component: CreateNextAppExample },
+  { id: 'next-app', label: 'Next.js (App Router)', group: 'Real-World Stacks', subgroup: 'Frontend', Component: NextAppExample },
+  { id: 'create-tanstack', label: 'TanStack CLI (1:1)', group: 'Real-World Stacks', subgroup: 'Frontend', Component: CreateTanStackExample },
+  { id: 'tanstack-start', label: 'TanStack Start', group: 'Real-World Stacks', subgroup: 'Frontend', Component: TanStackStartExample },
+  { id: 'static-assets', label: 'Static assets (absolute URLs)', group: 'Real-World Stacks', subgroup: 'Frontend', Component: StaticAssetsExample },
   { id: 'express', label: 'Node.js + Express', group: 'Real-World Stacks', subgroup: 'Backend & Data', Component: ExpressExample },
   { id: 'pglite', label: 'Postgres (PGlite)', group: 'Real-World Stacks', subgroup: 'Backend & Data', Component: PgliteExample },
   { id: 'tinbase', label: 'Supabase (tinbase)', group: 'Real-World Stacks', subgroup: 'Fullstack Web', Component: TinbaseExample },
@@ -69,6 +86,9 @@ export const examples: ExampleConfig[] = [
   // ── Installable Packages ──
   { id: 'git', label: 'Git', group: 'Installable Packages', Component: GitExample },
   { id: 'python', label: 'Python', group: 'Installable Packages', Component: PythonExample },
+  { id: 'alpine', label: 'Alpine (apk)', group: 'Installable Packages', subgroup: 'Linux packages', Component: AlpineExample },
+  { id: 'debian', label: 'Debian (apt)', group: 'Installable Packages', subgroup: 'Linux packages', Component: DebianExample },
+  { id: 'nix', label: 'Nix (nixpkgs)', group: 'Installable Packages', subgroup: 'Linux packages', Component: NixExample },
   { id: 'ffmpeg', label: 'FFmpeg', group: 'Installable Packages', Component: FfmpegExample },
   { id: 'orchd', label: 'ORCHD (orchd.json)', group: 'Installable Packages', Component: OrchdExample },
   // ── Develop ──
@@ -78,7 +98,11 @@ export const examples: ExampleConfig[] = [
 
 export const exampleGroups: ExampleGroup[] = ['Examples', 'Real-World Stacks', 'Installable Packages', 'Develop'];
 
+/** Ids that moved: old links keep working. */
+const RENAMED: Record<string, string> = { linux: 'alpine' };
+
 export function findExample(id: string): ExampleConfig {
+  id = RENAMED[id] ?? id;
   return examples.find((e) => e.id === id) ?? examples[0];
 }
 

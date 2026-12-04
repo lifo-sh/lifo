@@ -3,7 +3,7 @@
 
 import type { DesktopBox } from './box';
 import { TRASH, HOME, basename, dirname, joinPath, formatBytes } from './box';
-import { h, promptDialog, confirmDialog, infoDialog } from './ui';
+import { h, promptDialog, confirmDialog, infoDialog, choiceDialog } from './ui';
 import type { EventBus } from './EventBus';
 
 const ORIGINS = `${TRASH}/.lifo-origins.json`;
@@ -50,7 +50,34 @@ export class FileOps {
     }
   }
 
+  /**
+   * /System holds the apps that come with the desktop, and is read-only, as on a Mac: nothing in
+   * it (or a link to it from /Applications) is trashed, renamed or moved, and nothing is added.
+   */
+  isProtected(path: string): boolean {
+    if (path === '/System' || path.startsWith('/System/')) return true;
+    try {
+      return this.vfs.readlink(path).startsWith('/System/');
+    } catch {
+      return false;
+    }
+  }
+
+  private refuse(paths: string[]): boolean {
+    const blocked = paths.filter((p) => this.isProtected(p));
+    if (!blocked.length) return false;
+    const name = basename(blocked[0]).replace(/\.app$/, '');
+    void choiceDialog(
+      blocked.length > 1 ? 'These items come with Lifo Desktop' : `“${name}” comes with Lifo Desktop`,
+      'The apps in /System/Applications are part of the desktop, so they can’t be moved, renamed or put in the Trash.',
+      [{ label: 'OK', primary: true }],
+    );
+    return true;
+  }
+
   moveToTrash(paths: string[]): void {
+    if (this.refuse(paths)) paths = paths.filter((p) => !this.isProtected(p));
+    if (!paths.length) return;
     if (!this.vfs.exists(TRASH)) this.vfs.mkdir(TRASH, { recursive: true });
     const origins = this.origins();
     for (const p of paths) {
@@ -89,6 +116,7 @@ export class FileOps {
   }
 
   async newFolder(dir: string): Promise<string | null> {
+    if (this.refuse([dir])) return null;
     const name = await promptDialog('New Folder', `In ${dir.replace(HOME, '~')}`, this.uniqueName(dir, 'untitled folder'), 'Create');
     if (!name) return null;
     const p = joinPath(dir, this.uniqueName(dir, name.replace(/\//g, '-')));
@@ -97,6 +125,7 @@ export class FileOps {
   }
 
   async newFile(dir: string): Promise<string | null> {
+    if (this.refuse([dir])) return null;
     const name = await promptDialog('New File', `In ${dir.replace(HOME, '~')}`, this.uniqueName(dir, 'untitled.txt'), 'Create');
     if (!name) return null;
     const p = joinPath(dir, this.uniqueName(dir, name.replace(/\//g, '-')));
@@ -105,6 +134,7 @@ export class FileOps {
   }
 
   async rename(path: string): Promise<string | null> {
+    if (this.refuse([path])) return null;
     const name = await promptDialog('Rename', path.replace(HOME, '~'), basename(path), 'Rename');
     if (!name || name === basename(path)) return null;
     const to = joinPath(dirname(path), name.replace(/\//g, '-'));
@@ -133,6 +163,7 @@ export class FileOps {
   }
 
   move(paths: string[], toDir: string): void {
+    if (this.refuse([...paths, toDir])) return;
     for (const p of paths) {
       if (p === toDir || toDir.startsWith(p + '/') || dirname(p) === toDir) continue;
       this.vfs.rename(p, joinPath(toDir, this.uniqueName(toDir, basename(p))));

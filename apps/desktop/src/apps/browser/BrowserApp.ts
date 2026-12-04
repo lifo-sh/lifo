@@ -2,7 +2,7 @@
 // worker, plus HTML files from Finder. The start page lists listening ports and can start a
 // sample server. Public sites usually refuse to be framed, so it's for the box's own servers.
 
-import type { AppDefinition, AppContext, AppInstance, MenuCategory } from '../../types';
+import type { AppContext, AppInstance, MenuCategory } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
 import { APP_ICONS, GLYPHS } from '../../icons';
 import { h, svg } from '../../core/ui';
@@ -31,7 +31,25 @@ class BrowserInstance implements AppInstance {
   private current: { port: number; path: string } | null = null;
   private poll = 0;
 
+  /** The file it shows (an HTML file from Finder), if that's what it shows. */
+  private file: string | null = null;
+
   constructor(private ctx: AppContext, private arg?: string) {}
+
+  /** The session keeps what it shows: a box server's address, a URL or a file (null: the start page). */
+  saveState(): unknown {
+    if (!this.address || this.start.classList.contains('visible')) return { url: null };
+    if (this.file) return { url: this.file };
+    if (this.current) return { url: `localhost:${this.current.port}${this.current.path === '/' ? '' : this.current.path}` };
+    return { url: this.address.value || null };
+  }
+
+  /** Reopened: show that again (the server may not be running yet; reload once it is). */
+  restoreState(state: unknown): void {
+    const url = (state as { url?: unknown } | undefined)?.url;
+    if (url === null) this.arg = '';
+    else if (typeof url === 'string' && url) this.arg = url;
+  }
 
   mount(container: HTMLElement, win: DesktopWindow): void {
     this.win = win;
@@ -57,6 +75,7 @@ class BrowserInstance implements AppInstance {
     const a = this.arg;
     if (a && /\.html?$/i.test(a) && this.ctx.box.vfs.exists(a)) this.showFile(a);
     else if (a) void this.go(a);
+    else if (a === '') this.showStart();
     else {
       const ports = this.ctx.box.ports();
       if (ports.length === 1) void this.go(String(ports[0]));
@@ -80,6 +99,7 @@ class BrowserInstance implements AppInstance {
       this.address.value = input;
       return;
     }
+    this.file = null;
     if ('url' in target) {
       this.current = null;
       this.showFrame();
@@ -104,6 +124,7 @@ class BrowserInstance implements AppInstance {
 
   private showFile(path: string): void {
     this.current = null;
+    this.file = path;
     this.showFrame();
     this.frame.removeAttribute('src');
     this.frame.srcdoc = this.ctx.box.vfs.readFileString(path);
@@ -156,6 +177,7 @@ class BrowserInstance implements AppInstance {
 
   showStart(notice = ''): void {
     this.notice = notice;
+    this.file = null;
     this.frame.removeAttribute('src');
     this.frame.removeAttribute('srcdoc');
     this.address.value = '';
@@ -232,13 +254,7 @@ class BrowserInstance implements AppInstance {
   }
 }
 
-export const browserDefinition: AppDefinition = {
-  id: 'browser',
-  name: 'Browser',
-  icon: APP_ICONS.browser,
-  chrome: 'unified',
-  extensions: ['.html', '.htm'],
-  size: { width: 900, height: 600 },
-  minSize: { width: 420, height: 300 },
-  createInstance: (ctx, arg) => new BrowserInstance(ctx, arg),
-};
+/** The app's entry (its package.json's lifo.app.entry): a window's instance. */
+export function createInstance(ctx: AppContext, arg?: string): AppInstance {
+  return new BrowserInstance(ctx, arg);
+}

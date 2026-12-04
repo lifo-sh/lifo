@@ -169,6 +169,8 @@ import { mountFirefox, createFirefoxBrowserCommand } from 'lifo-pkg-agent/firefo
 
 const firefox = mountFirefox(document.querySelector('#firefox-pane'), {
   wispUrl: async () => (await (await fetch('/api/wisp-token')).json()).url ?? null,
+  // localhost in Firefox is this box: a Kernel, a Sandbox, or a getter for one.
+  box: () => kernel,
 });
 // Firefox when it's up; the text browser when it can't run here.
 box.commands.register('browser', createFirefoxBrowserCommand(() => firefox, { fallback: createBrowserCommand() }));
@@ -193,11 +195,53 @@ box.commands.register('browser', createFirefoxBrowserCommand(() => firefox, { fa
 |---|---|
 | Login | `/wisp/<token>/` on the tunnel server, with a token the site mints for a logged-in account (`/api/wisp-token`, 5 minutes) |
 | Destinations | TCP to ports 80 and 443 only; loopback, private and link-local addresses refused (after DNS) |
-| Per account | 2 relay connections, 32 streams each, closed after 30 minutes (Firefox reconnects with a fresh token) |
+| Per account | 2 relay connections, 32 streams each, closed after 30 minutes (a fresh token reconnects, see below) |
 
 Without a login the Firefox pane asks for one and `browser` reads pages as text. Run on its
 own, the playground serves `/firefox/` and an unauthenticated relay from its Vite dev server,
 which listens on localhost only.
+
+### Localhost is the box
+
+Pass `box` and Firefox resolves hosts the way a Linux machine running that box would, so a dev
+server you start in the terminal opens in Firefox like it would on your laptop:
+
+```sh
+node -e "require('http').createServer((q,s)=>s.end('hello from the box')).listen(3000)" &
+browser open http://localhost:3000        # hello from the box
+echo "127.0.0.1 myapp.test" >> /etc/hosts
+browser open http://myapp.test:3000       # the same server
+```
+
+Each connection Firefox opens is decided in the page, before anything reaches the relay:
+
+| Host | Goes to |
+|---|---|
+| `localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, and names `/etc/hosts` maps to a loopback address | The box. If a box server listens on the port, Firefox talks to it (HTTP, and WebSocket upgrades, so Vite HMR works). If nothing listens, the connection is refused at once (Firefox shows "The connection was reset"); it never falls through to the relay. |
+| A name `/etc/hosts` maps to another address | The relay, connecting to that address. |
+| Everything else | The relay, as before. |
+
+`/etc/hosts` is read from the box on every connection, in the standard format (comments,
+several names per line, IPv4 and IPv6), so an edit applies to the next page load.
+
+How it works: Gecko's WISP client is handed a stand-in for its relay WebSocket, answered by a
+small WISP router in the page (`lifo-pkg-agent/src/firefox/local-network.ts`). Streams for the box
+go to core's `openPortStream`, which plays the server side of a raw TCP connection: it parses
+HTTP/1.1 out of Firefox's bytes (keep-alive, chunked bodies), dispatches each request to the
+box server and writes the response back, and hands upgrade requests to the server's upgrade
+handler. Only outside streams open the real relay connection, which is opened on the first one
+and again, with a fresh token from `wispUrl`, after it drops. With a box, a relay restart or its
+30-minute limit therefore costs nothing but a new connection on the next outside page; without
+one, Firefox reboots and reconnects as before.
+
+Limits: responses are buffered whole (server-sent events arrive when the response ends), as
+with every other transport into the box. The box must run in the page (a `Kernel` or `Sandbox`);
+a worker box's port registry isn't reachable from Firefox's page.
+
+`beforeunload` doesn't exist for pages in this Firefox: the WebAssembly build crashes on Back or
+Forward while the page has a `beforeunload` listener, and Vite's client adds one to every dev
+page. So `addEventListener('beforeunload')` and `onbeforeunload` register `pagehide` listeners
+instead (they fire when the page goes away, with no "leave this page?" prompt).
 
 ## A real Chromium, on Lifo's Browser service
 

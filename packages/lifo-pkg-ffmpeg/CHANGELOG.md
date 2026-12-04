@@ -4,6 +4,7 @@
 
 ### Patch Changes
 
+- `ffmpeg` loads again in the browser. ffmpeg.wasm started its worker straight from jsdelivr, which browsers refuse ("Script at ... cannot be accessed from origin"); it now starts a same-origin blob worker that imports it.
 - Updated dependencies
   - @lifo-sh/core@0.6.7
 

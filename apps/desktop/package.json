@@ -7,20 +7,25 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@lifo-sh/core": "workspace:*",
     "@lifo-sh/ui": "workspace:*",
     "@xterm/xterm": "^5.5.0",
+    "lifo-adapter-next": "workspace:*",
+    "lifo-pkg-agent": "workspace:*",
     "lifo-pkg-git": "workspace:*",
-    "lifo-pkg-vi": "workspace:*",
-    "lifo-pkg-nano": "workspace:*",
     "lifo-pkg-less": "workspace:*",
-    "lifo-pkg-python": "workspace:*"
+    "lifo-pkg-nano": "workspace:*",
+    "lifo-pkg-python": "workspace:*",
+    "lifo-pkg-vi": "workspace:*",
+    "monaco-editor": "^0.55.1"
   },
   "devDependencies": {
     "typescript": "^5.7.0",
-    "vite": "^6.0.0"
+    "vite": "^6.0.0",
+    "vitest": "^3.0.0"
   }
 }

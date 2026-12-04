@@ -1,3 +1,34 @@
+## 0.11.0
+
+### Minor Changes
+
+- Frameworks in a box: Vite 8, Next.js 16 (webpack, with route handlers) and TanStack Start run in boxes (lifo-sh/lifo#132). The Next.js glue lives in the new `lifo-adapter-next` package rather than in core (#134); package adapters are the general mechanism.
+- `bun` and `bunx` as the new `lifo-pkg-bun` package, and `node` runs TypeScript files directly (#133).
+- Claude Code runs in a box (#144), from generic fixes: stdin as a real Readable, child stdio to file descriptors, programs that start a shell, and a blocklist for packages a box can't run.
+- Nix, Alpine and Debian in a box with the new `lifo-pkg-nix` package (#160, #162): `nix`, `nix-shell`, `apk` and `apt` run real Linux binaries in a WebAssembly Linux guest, in the browser and in Node (native in containers). It loads only when one of those commands first runs.
+- `node:wasi`, and napi-rs threads run the package's own worker script (#139), including when an app bundler such as Next.js built core (#145).
+- Command fallbacks: a handler for names no command is registered for (#161).
+- `node -p` / `--print` (#135).
+- `npm` retries registry requests, and `npm install` completes a tree a failed or interrupted install left short (#140).
+- Lifo packages installed in a box load their own files and get the running core (#136).
+- Desktop: a public API for windows and apps, the `desktop` command, and Firefox (#143); Examples, a Code editor, apps in Activity Monitor (#148); apps as packages with a manifest, installable on the fly (#149); snapshots carry the whole desktop and reopen its windows (#163).
+- Firefox in a box: `localhost` and `/etc/hosts` names reach the box's own servers before the relay (#150), it boots while the page is busy (#154) and renders at the screen's resolution (#158).
+
+### Patch Changes
+
+- `http`/`https`: `createServer(options, requestListener)` takes the listener after an options object, as Node does. Next.js 16.5 passes `{ maxHeaderSize }`, and every request failed with "fn.apply is not a function".
+- `child_process`: `util.promisify(exec)` and `util.promisify(execFile)` resolve to `{ stdout, stderr }` with `.child`, as in Node, and the registry question (`npm config get registry`) is answered when asked asynchronously too. Next.js 16.5 asks it that way before downloading its WebAssembly compiler, which failed with "Failed to get registry from npm".
+- `node`: a box program's unhandled rejection ends that program, never the Node host (#137).
+- `stream`: a Transform emits 'finish' before 'end', and `finished()`/`pipeline()` call back without an error on success, so webpack stores its pack cache (#138).
+- `zlib`: compression streams flush, and stay valid after a flush (#155).
+- `http`: `flushHeaders()` runs writeHead hooks, and client request bodies are bytes (#156).
+- ESM transform: import attributes (`with { type: 'json' }`) (#141).
+- Large WebAssembly modules load synchronously on a page's main thread (#151).
+- `child_process.exec` and `execFile` call back with an error when the command exits non-zero, with the exit code as `code`, as in Node (#165).
+- Shell: a `#` inside a word doesn't start a comment (#159); `\$`, `\\` and `` \` `` stay literal inside double quotes (#166).
+- Service worker previews: `localhost` ports are the box's own servers (#153), and a box server's redirects stay in the box (#164).
+- `importSnapshot()` (and anything else that gunzips) rejects once on a corrupt archive, without also leaving an unhandled promise rejection (#163).
+
 ## 0.10.41
 
 ### Patch Changes

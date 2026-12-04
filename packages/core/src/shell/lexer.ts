@@ -255,6 +255,12 @@ function tryOperator(input: string, pos: number): { token: Token; end: number } 
     return { token: { kind: TokenKind.RedirectDup, value: '>&1', pos }, end: pos + 3 };
   }
 
+  // >| (redirect out even under set -o noclobber, which this shell doesn't enforce): same as >.
+  // Claude Code's Bash tool ends every command with `pwd -P >| <file>`.
+  if (ch === '>' && next === '|') {
+    return { token: { kind: TokenKind.RedirectOut, value: '>', pos }, end: pos + 2 };
+  }
+
   // > (redirect out)
   if (ch === '>') {
     return { token: { kind: TokenKind.RedirectOut, value: '>', pos }, end: pos + 1 };
@@ -293,9 +299,11 @@ function isOperatorBreak(ch: string): boolean {
     || ch === '>' || ch === '<' || ch === '\n' || ch === '(' || ch === ')';
 }
 
+// '#' is not here: it starts a comment only at the start of a word (as in sh), so `nixpkgs#hello`
+// and `a#b` are one word each.
 function isWordBreak(ch: string): boolean {
   return ch === ' ' || ch === '\t' || ch === '|' || ch === '&' || ch === ';'
-    || ch === '>' || ch === '<' || ch === '#' || ch === '\n' || ch === '(' || ch === ')';
+    || ch === '>' || ch === '<' || ch === '\n' || ch === '(' || ch === ')';
 }
 
 function readWord(input: string, pos: number): { token: Token; end: number } | null {
@@ -352,8 +360,16 @@ function readWord(input: string, pos: number): { token: Token; end: number } | n
       while (i < input.length && input[i] !== '"') {
         if (input[i] === '\\' && i + 1 < input.length) {
           const nextCh = input[i + 1];
-          // Inside double quotes, only these chars are special with backslash
-          if (nextCh === '"' || nextCh === '\\' || nextCh === '$' || nextCh === '`') {
+          // Inside double quotes, only these chars are special with backslash. `\$`, `\\` and
+          // `\`` are literal: a part of their own, as in a here-document, so the double-quoted
+          // text around them is still expanded and they aren't ("\$HOME" is $HOME, "\\$HOME" is
+          // a backslash before the expansion).
+          if (nextCh === '$' || nextCh === '\\' || nextCh === '`') {
+            if (dqText) parts.push({ text: dqText, quoted: 'double' });
+            dqText = '';
+            parts.push({ text: nextCh, quoted: 'single' });
+            i += 2;
+          } else if (nextCh === '"') {
             dqText += nextCh;
             i += 2;
           } else {

@@ -1,65 +1,134 @@
-// Original icons for Lifo Desktop: app tiles (64×64 rounded squares with a gradient and a glyph),
-// file-type icons, and small stroke glyphs for toolbars and menus. No third-party artwork.
+// Icons for Lifo Desktop. The app icons are files in the app packages (apps/<id>/icon.svg), drawn
+// on the macOS grid: a continuous-corner tile at 824/1024 of the canvas, lit from the top, with an
+// inner rim and a soft two-layer shadow. Here: the tile for generated icons (initials, panels),
+// the Trash, file-type icons and small stroke glyphs. Lifo's own drawings, except Firefox's icon,
+// Mozilla's logo (from the Firefox build the app runs), used to name that app.
+import firefoxLogo from './apps/firefox/icon.webp';
+import { rasterIcon } from './apps/manifest';
 
 let gid = 0;
 const uid = (p: string) => `${p}${++gid}`;
 
-function tile(bg: [string, string], glyph: string, opts: { ring?: string } = {}): string {
-  const id = uid('g');
-  const hl = uid('h');
+// The macOS icon grid: an 824/1024 body (51.5 of 64) centred, a little high for the shadow.
+const X0 = 6.25, Y0 = 5.5, S = 51.5, R = 11.6;
+// A continuous-corner rounded square (superellipse-ish): cubic corners that start earlier than a circle.
+function squircle(x = X0, y = Y0, s = S, r = R) {
+  const k = r * 1.28; // where the curve starts
+  const c = r * 0.38; // control point pull (smaller = tighter)
+  const x1 = x + s, y1 = y + s;
+  return `M${x + k} ${y}H${x1 - k}C${x1 - c} ${y} ${x1} ${y + c} ${x1} ${y + k}V${y1 - k}C${x1} ${y1 - c} ${x1 - c} ${y1} ${x1 - k} ${y1}H${x + k}C${x + c} ${y1} ${x} ${y1 - c} ${x} ${y1 - k}V${y + k}C${x} ${y + c} ${x + c} ${y} ${x + k} ${y}Z`;
+}
+const SQ = squircle();
+
+/**
+ * A tile: the body's gradient (top to bottom), a soft top-lit sheen, an inner rim (light at the
+ * top, dark at the bottom) and a two-layer drop shadow, with `art` clipped to the body.
+ */
+function tile(stops: [number, string][], art: string | ((ids: { clip: string }) => string), o: { sheen?: number; rimTop?: number; rimBottom?: number } = {}): string {
+  const f = uid('f'), sh = uid('s'), d = uid('d'), c = uid('c'), rim = uid('r');
+  const art_ = typeof art === 'function' ? art({ clip: c }) : art;
+  const grad = stops.map(([off, col]) => `<stop offset="${off}" stop-color="${col}"/>`).join('');
   return `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg[0]}"/><stop offset="1" stop-color="${bg[1]}"/></linearGradient>
-    <linearGradient id="${hl}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="${f}" x1="0" y1="0" x2="0" y2="1">${grad}</linearGradient>
+    <linearGradient id="${sh}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="${o.sheen ?? 0.18}"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="${rim}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="${o.rimTop ?? 0.45}"/><stop offset=".25" stop-color="#fff" stop-opacity="0"/><stop offset=".8" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="${o.rimBottom ?? 0.25}"/></linearGradient>
+    <filter id="${d}" x="-25%" y="-25%" width="150%" height="160%">
+      <feDropShadow dx="0" dy=".5" stdDeviation=".45" flood-color="#000" flood-opacity=".28"/>
+      <feDropShadow dx="0" dy="1.6" stdDeviation="1.6" flood-color="#000" flood-opacity=".22"/>
+    </filter>
+    <clipPath id="${c}"><path d="${SQ}"/></clipPath>
   </defs>
-  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#${id})"/>
-  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#${hl})"/>
-  <rect x="3.5" y="3.5" width="57" height="57" rx="13.5" fill="none" stroke="${opts.ring ?? 'rgba(255,255,255,.18)'}"/>
-  ${glyph}
+  <path d="${SQ}" fill="url(#${f})" filter="url(#${d})"/>
+  <g clip-path="url(#${c})">${art_}<path d="${SQ}" fill="url(#${sh})"/></g>
+  <path d="${squircle(X0 + 0.35, Y0 + 0.35, S - 0.7, R - 0.3)}" fill="none" stroke="url(#${rim})" stroke-width=".7"/>
 </svg>`;
 }
 
+// The app icons are the icon files in the app packages (apps/<id>/icon.svg; Firefox's is
+// Mozilla's logo, a WebP).
+const PACKAGE_ICONS = import.meta.glob('./apps/*/icon.svg', { eager: true, query: '?raw', import: 'default' }) as Record<string, string>;
+const appIcon = (id: string) => PACKAGE_ICONS[`./apps/${id}/icon.svg`] ?? '';
+
 export const APP_ICONS = {
-  finder: tile(['#4f8cff', '#1d4fd8'], `
-    <path d="M14 22a4 4 0 0 1 4-4h9l4 4h15a4 4 0 0 1 4 4v18a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4z" fill="#fff" fill-opacity=".95"/>
-    <path d="M14 27h36" stroke="#1d4fd8" stroke-opacity=".25" stroke-width="2"/>
-    <path d="M22 35l5 4-5 4" fill="none" stroke="#1d4fd8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M31 43h10" stroke="#1d4fd8" stroke-width="2.6" stroke-linecap="round"/>`),
-  terminal: tile(['#2a2e45', '#0f111a'], `
-    <path d="M17 24l9 8-9 8" fill="none" stroke="#9ece6a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="30" y="37" width="16" height="5" rx="2" fill="#9ece6a"/>`, { ring: 'rgba(255,255,255,.12)' }),
-  textedit: tile(['#fdfdfd', '#e6e6ea'], `
-    <rect x="17" y="12" width="30" height="40" rx="3" fill="#fff" stroke="#c9c9d1"/>
-    <path d="M22 21h20M22 27h20M22 33h14M22 39h17" stroke="#9aa0b4" stroke-width="2.2" stroke-linecap="round"/>
-    <path d="M45 30l6-6 3 3-6 6-4 1z" fill="#f59e0b" stroke="#b45309" stroke-width="1"/>`, { ring: 'rgba(0,0,0,.12)' }),
-  browser: tile(['#22d3ee', '#2563eb'], `
-    <circle cx="32" cy="32" r="16" fill="none" stroke="#fff" stroke-width="3"/>
-    <ellipse cx="32" cy="32" rx="7" ry="16" fill="none" stroke="#fff" stroke-width="2.4"/>
-    <path d="M16 32h32M19 24h26M19 40h26" stroke="#fff" stroke-width="2.2"/>`),
-  activity: tile(['#1f2937', '#030712'], `
-    <rect x="12" y="16" width="40" height="32" rx="4" fill="#0b1220" stroke="#334155"/>
-    <path d="M15 36h8l4-11 6 18 5-12 3 5h8" fill="none" stroke="#4ade80" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>`),
-  settings: tile(['#9ca3af', '#4b5563'], `
-    <path d="M18 22h28M18 32h28M18 42h28" stroke="#f3f4f6" stroke-width="3" stroke-linecap="round"/>
-    <circle cx="26" cy="22" r="4.5" fill="#374151" stroke="#f3f4f6" stroke-width="2.5"/>
-    <circle cx="40" cy="32" r="4.5" fill="#374151" stroke="#f3f4f6" stroke-width="2.5"/>
-    <circle cx="30" cy="42" r="4.5" fill="#374151" stroke="#f3f4f6" stroke-width="2.5"/>`),
-  about: tile(['#1a1b26', '#0b0c14'], `
-    <path d="M18 24l9 8-9 8" fill="none" stroke="#9ece6a" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <rect x="31" y="37" width="15" height="5" rx="2" fill="#9ece6a"/>`),
-  preview: tile(['#f472b6', '#7c3aed'], `
-    <rect x="15" y="17" width="34" height="30" rx="4" fill="#fff" fill-opacity=".95"/>
-    <circle cx="25" cy="27" r="4" fill="#f59e0b"/>
-    <path d="M17 45l11-11 7 7 5-5 9 9z" fill="#7c3aed" fill-opacity=".8"/>`),
+  finder: appIcon('finder'),
+  examples: appIcon('examples'),
+  terminal: appIcon('terminal'),
+  code: appIcon('code'),
+  browser: appIcon('browser'),
+  textedit: appIcon('textedit'),
+  activity: appIcon('activity'),
+  settings: appIcon('settings'),
+  about: appIcon('about'),
+  firefox: rasterIcon(firefoxLogo),
+  panel: tile([[0, '#8a96a8'], [1, '#3b4556']], `
+    <rect x="14" y="15.5" width="36" height="32" rx="4" fill="#fff" fill-opacity=".96"/>
+    <path d="M14 23h36" stroke="#3b4556" stroke-opacity=".3" stroke-width="1.6"/>
+    <path d="M19.5 30h18M19.5 35.5h24M19.5 41h12" stroke="#7b8798" stroke-width="2.2" stroke-linecap="round"/>`),
+  preview: tile([[0, '#f58fd0'], [1, '#7c3aed']], `
+    <rect x="14.5" y="16.5" width="35" height="31" rx="4" fill="#fff" fill-opacity=".96"/>
+    <circle cx="24.5" cy="26.5" r="4" fill="#f59e0b"/>
+    <path d="M16.5 45.5l10.5-10.5 7 7 5-5 9.5 8.5z" fill="#7c3aed" fill-opacity=".85"/>`),
 };
 
+const LETTER_COLORS: [string, string][] = [
+  ['#60a5fa', '#2563eb'],
+  ['#34d399', '#059669'],
+  ['#f472b6', '#db2777'],
+  ['#fbbf24', '#d97706'],
+  ['#a78bfa', '#7c3aed'],
+  ['#f87171', '#dc2626'],
+  ['#2dd4bf', '#0d9488'],
+];
+
+/** A tile with one or two characters (initials or an emoji), colored by `seed`. */
+export function letterIcon(text: string, seed = text): string {
+  let hash = 0;
+  for (const ch of seed) hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
+  const label = [...text].slice(0, 2).join('').replace(/[&<>"']/g, '');
+  const size = [...label].length > 1 ? 24 : 30;
+  const [a, b] = LETTER_COLORS[hash % LETTER_COLORS.length];
+  return tile([[0, a], [1, b]], `
+    <text x="32" y="33" font-family="system-ui, sans-serif" font-size="${size}" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central">${label}</text>`);
+}
+
+/**
+ * An app icon from what an embedder or script gave: SVG markup as is, an image URL in an <img>,
+ * anything else (an emoji, initials) on a letter tile. No icon: the name's first letter.
+ */
+export function iconFrom(icon: string | undefined, name: string): string {
+  const s = icon?.trim() ?? '';
+  if (s.startsWith('<svg')) return s;
+  if (/^(https?:\/\/|data:image\/|\/)/.test(s)) return `<img src="${s.replace(/["<>]/g, encodeURIComponent)}" alt="" draggable="false">`;
+  return letterIcon(s || name.trim().charAt(0).toUpperCase() || '?', name);
+}
+
+// ── Trash: a translucent ribbed bin, crumpled paper when full. ──
 export function trashIcon(full: boolean): string {
+  const body = uid('tb'), rim = uid('tr'), glass = uid('tg'), sh = uid('td'), paper = uid('tp'), inside = uid('ti');
+  const ribs = [-10.5, -6.3, -2.1, 2.1, 6.3, 10.5].map((dx) => `<path d="M${32 + dx} 21.6L${32 + dx * 0.8} 54.6"/>`).join('');
+  const bin = 'M17.2 19.6h29.6l-3.2 33.6c-.2 2-1.9 3.5-3.9 3.5H24.3c-2 0-3.7-1.5-3.9-3.5z';
+  const crumple = (x: number, y: number, s: number, r: number) => `<g transform="translate(${x} ${y}) rotate(${r}) scale(${s})"><path d="M-6-1.5c1-3.5 4.5-5 7.5-3.5 2.5-1 5.5 1 5 4 2 1.5 1 5-1.5 5.5-1.5 2.5-5.5 2.5-7 .5-3 .5-5.5-2.5-4-6.5z" fill="url(#${paper})" stroke="#9aa1ae" stroke-width=".5"/><path d="M-3-2.5l2.5 2 2-2.5M1 1l2.5 1.5M-4 1.5l2.5-1" fill="none" stroke="#a8afbb" stroke-width=".55" stroke-linecap="round"/></g>`;
   return `<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
-  <defs><linearGradient id="tb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef0f4" stop-opacity=".9"/><stop offset="1" stop-color="#b8bdc8" stop-opacity=".85"/></linearGradient></defs>
-  ${full ? '<path d="M20 15c6-6 18-5 24 1l-3 4H22z" fill="#fff" stroke="#9aa0ad"/><path d="M24 13l8-4 9 5" fill="none" stroke="#9aa0ad"/>' : ''}
-  <path d="M15 16h34l-3 40a4 4 0 0 1-4 4H22a4 4 0 0 1-4-4z" fill="url(#tb)" stroke="rgba(255,255,255,.7)"/>
-  <ellipse cx="32" cy="16" rx="17" ry="3" fill="#dfe2e8" stroke="#a5abb7"/>
-  <path d="M24 24l1.5 30M32 24v30M40 24l-1.5 30" stroke="#8b919e" stroke-width="1.6" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="${body}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b9bfca" stop-opacity=".85"/><stop offset=".28" stop-color="#f4f6f9" stop-opacity=".92"/><stop offset=".55" stop-color="#dde1e8" stop-opacity=".88"/><stop offset="1" stop-color="#9aa1ad" stop-opacity=".88"/></linearGradient>
+    <linearGradient id="${rim}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fdfdfe"/><stop offset="1" stop-color="#a9afba"/></linearGradient>
+    <linearGradient id="${inside}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6f7684"/><stop offset="1" stop-color="#9ba2ae"/></linearGradient>
+    <linearGradient id="${glass}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".12"/></linearGradient>
+    <linearGradient id="${paper}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe3ea"/></linearGradient>
+    <filter id="${sh}" x="-25%" y="-20%" width="150%" height="150%"><feDropShadow dx="0" dy="1.2" stdDeviation="1.3" flood-color="#000" flood-opacity=".32"/></filter>
+  </defs>
+  <g filter="url(#${sh})">
+    ${full ? crumple(26.5, 17.5, 1.05, -12) + crumple(37, 16.2, 0.95, 18) + crumple(31.5, 13.2, 0.8, 4) : ''}
+    <path d="${bin}" fill="url(#${body})"/>
+    <g stroke="#6c7381" stroke-opacity=".6" stroke-width="1.15" stroke-linecap="round">${ribs}</g>
+    <path d="${bin}" fill="url(#${glass})"/>
+    <path d="${bin}" fill="none" stroke="#5f6674" stroke-opacity=".35" stroke-width=".6"/>
+    <path d="M21.5 22.5l2.6 29.5" stroke="#fff" stroke-opacity=".7" stroke-width="1.2" stroke-linecap="round"/>
+    <ellipse cx="32" cy="19.6" rx="15.8" ry="3.2" fill="url(#${rim})"/>
+    <ellipse cx="32" cy="19.7" rx="13.6" ry="2.2" fill="url(#${inside})"/>
+    <ellipse cx="32" cy="19.6" rx="15.8" ry="3.2" fill="none" stroke="#5f6674" stroke-opacity=".35" stroke-width=".5"/>
+  </g>
 </svg>`;
 }
 
@@ -84,6 +153,13 @@ const FILE_COLORS: Record<string, string> = {
   sh: '#10b981', png: '#ec4899', jpg: '#ec4899', jpeg: '#ec4899', gif: '#ec4899', svg: '#f43f5e',
   gz: '#78716c', tar: '#78716c', zip: '#78716c', lock: '#78716c',
 };
+
+/** A file type's colour (the label on its icon), for small dots in lists. */
+export function fileGlyphColor(name: string): string {
+  const base = name.split('/').pop() ?? name;
+  const ext = base.includes('.') ? base.split('.').pop()!.toLowerCase() : '';
+  return FILE_COLORS[ext] ?? '#9ca3af';
+}
 
 export function fileIcon(name: string): string {
   const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';

@@ -207,6 +207,28 @@ box.commands.<span class="code-fn">register</span>(<span class="code-string">'pi
 <span class="code-string">echo '[1,2,3]' | python3 -c "import json,sys; print(sum(json.load(sys.stdin)))"</span>
 <span class="code-string">python3</span>                      <span class="code-comment">// interactive prompt</span>`;
 
+const CODE_LINUX = `\
+<span class="code-comment">// Alpine (apk), Debian (apt) and nixpkgs (nix) in a box: real aarch64 Linux</span>
+<span class="code-comment">// programs, run in a Linux kernel compiled to WebAssembly against the box's files.</span>
+<span class="code-keyword">import</span> nix, { nixShell, linuxCommands, linuxFallback } <span class="code-keyword">from</span> <span class="code-string">'lifo-pkg-nix'</span>
+
+<span class="code-keyword">const</span> box = <span class="code-keyword">await</span> Sandbox.<span class="code-fn">create</span>()
+<span class="code-keyword">for</span> (<span class="code-keyword">const</span> [name, cmd] <span class="code-keyword">of</span> Object.<span class="code-fn">entries</span>(linuxCommands)) box.commands.<span class="code-fn">register</span>(name, cmd)
+box.commands.<span class="code-fn">register</span>(<span class="code-string">'nix'</span>, nix)
+box.commands.<span class="code-fn">register</span>(<span class="code-string">'nix-shell'</span>, nixShell)
+box.commands.<span class="code-fn">fallback</span>(linuxFallback)   <span class="code-comment">// LIFO_LINUX=alpine: missing commands from Alpine</span>
+
+<span class="code-keyword">await</span> box.fs.<span class="code-fn">writeFile</span>(<span class="code-string">'/home/user/data.json'</span>, <span class="code-string">'{"n": [1, 2, 3]}'</span>)
+<span class="code-keyword">await</span> box.commands.<span class="code-fn">run</span>(<span class="code-string">'apk add jq'</span>)
+<span class="code-keyword">const</span> { stdout } = <span class="code-keyword">await</span> box.commands.<span class="code-fn">run</span>(<span class="code-string">"alpine jq '.n | add' data.json"</span>)
+
+<span class="code-comment">// In the terminal:</span>
+<span class="code-string">apk add miller && alpine mlr --icsv --opprint sort -nr units sales.csv</span>
+<span class="code-string">apt install sqlite3 && debian sqlite3 shop.db &lt; schema.sql</span>
+<span class="code-string">alpine</span>                       <span class="code-comment">// a shell in Alpine</span>
+<span class="code-string">nix run nixpkgs#ripgrep -- -n TODO notes</span>
+<span class="code-string">nix-shell -p cowsay --run 'cowsay hello'</span>`;
+
 const CODE_FFMPEG = `\
 <span class="code-comment">// ── Option 1: Install in host app ──</span>
 <span class="code-keyword">import</span> ffmpegCommand <span class="code-keyword">from</span> <span class="code-string">'lifo-pkg-ffmpeg'</span>
@@ -408,20 +430,146 @@ const CODE_VITE_REACT_TS = `\
 <span class="code-comment"># preview pane → /_sw/5173/ (service-worker transport)</span>
 <span class="code-fn">sed</span> -i <span class="code-string">'s/React inside Lifo/Hello HMR/'</span> src/App.tsx`;
 
+const CODE_BUN = `\
+<span class="code-comment"># Bun's CLI, mapped onto Lifo's npm and node (real</span>
+<span class="code-comment"># Bun is a native binary with no WebAssembly build).</span>
+<span class="code-comment"># It's the lifo-pkg-bun package, not part of core.</span>
+
+<span class="code-fn">bun</span> greet.ts           <span class="code-comment"># TypeScript runs directly, .env loaded</span>
+<span class="code-fn">bun</span> run greet          <span class="code-comment"># a package.json script</span>
+
+<span class="code-comment"># A real app, 1:1 with your machine. create-vite sees</span>
+<span class="code-comment"># Bun's user agent, so it suggests bun commands:</span>
+<span class="code-fn">cd</span> ~
+<span class="code-fn">bun</span> create vite my-app --template react-ts
+<span class="code-fn">cd</span> my-app
+<span class="code-fn">bun</span> install
+<span class="code-fn">bun</span> dev                <span class="code-comment"># Vite 8 on :5173, in the preview</span>
+
+<span class="code-comment"># Also: bun add -d / remove / update, bunx &lt;pkg&gt;,</span>
+<span class="code-comment"># bun init, bun create next-app (it runs bun install).</span>
+<span class="code-comment"># Not yet: Bun.serve, bun:sqlite, bun test, bun build.</span>`;
+
+const CODE_CLAUDE_CODE = `\
+<span class="code-comment"># Claude Code 2.1.112, its last JavaScript release</span>
+<span class="code-comment"># (later ones ship native binaries only).</span>
+<span class="code-fn">npm</span> i -g @anthropic-ai/claude-code@2.1.112
+
+<span class="code-comment"># With your key: the TUI, the Bash tool and file edits</span>
+<span class="code-comment"># all run in this box, in your browser.</span>
+<span class="code-fn">export</span> ANTHROPIC_API_KEY=sk-ant-...
+<span class="code-fn">claude</span>
+
+<span class="code-comment"># No key: a stand-in API in the box asks Claude Code to</span>
+<span class="code-comment"># run one command and reports what it printed.</span>
+<span class="code-fn">node</span> mock-api.mjs &
+ANTHROPIC_BASE_URL=http://127.0.0.1:4517 ANTHROPIC_API_KEY=sk-ant-mock <span class="code-fn">claude</span> -p <span class="code-string">"run the command"</span>`;
+
 const CODE_CREATE_VITE = `\
 <span class="code-comment"># Prove it's the real Vite: scaffold an untouched app</span>
-<span class="code-comment"># with create-vite and run it 1:1 — its own vite.config.js,</span>
+<span class="code-comment"># with create-vite and run it 1:1, its own vite.config,</span>
 <span class="code-comment"># its own scripts, zero Lifo-specific changes.</span>
 
-<span class="code-fn">npx</span> create-vite@7.1.3 my-app --template react
+<span class="code-fn">npm</span> create vite@latest my-app   <span class="code-comment"># answer the prompts</span>
 <span class="code-fn">cd</span> my-app
 <span class="code-fn">npm</span> install
-<span class="code-fn">npm</span> run dev &
+<span class="code-fn">npm</span> run dev
 
-<span class="code-comment"># the preview pane loads /_sw/5173/ — the scaffolded</span>
-<span class="code-comment"># app served by unmodified Vite from inside your browser,</span>
-<span class="code-comment"># HMR and all, with no host process. The service worker</span>
-<span class="code-comment"># tunnels HTTP + WebSocket frames to the in-VM server.</span>`;
+<span class="code-comment"># Vite 8: Rolldown and Oxc run as WebAssembly with threads,</span>
+<span class="code-comment"># so the box runs in a Web Worker. The preview loads</span>
+<span class="code-comment"># /_sw/&lt;box&gt;/5173/, served by unmodified Vite from inside</span>
+<span class="code-comment"># your browser, HMR and all. "Install and start now? Yes"</span>
+<span class="code-comment"># works too. Edit from a second tab ("+"):</span>
+<span class="code-fn">sed</span> -i <span class="code-string">'s/Get started/Hello HMR/'</span> src/App.tsx`;
+
+const CODE_CREATE_NEXT_APP = `\
+<span class="code-comment"># create-next-app, 1:1: the recommended defaults</span>
+<span class="code-comment"># (TypeScript, Tailwind CSS, ESLint, App Router,</span>
+<span class="code-comment"># Cache Components), no Lifo-specific edits.</span>
+
+<span class="code-fn">npx</span> create-next-app@latest my-app   <span class="code-comment"># Enter for the defaults</span>
+<span class="code-fn">cd</span> my-app
+<span class="code-fn">npm</span> run dev
+
+<span class="code-comment"># Turbopack is native only, so this playground runs Next</span>
+<span class="code-comment"># with webpack and SWC's WebAssembly build, through the</span>
+<span class="code-comment"># lifo-adapter-next package. It also carries the project's</span>
+<span class="code-comment"># Turbopack loaders (turbopack.rules: Tailwind) over to</span>
+<span class="code-comment"># webpack, so the page is styled as it is locally.</span>
+
+<span class="code-comment"># Fast Refresh, from a second tab ("+"):</span>
+<span class="code-fn">sed</span> -i <span class="code-string">'s/To get started/Hello Next/'</span> app/page.tsx`;
+
+const CODE_NEXT_APP = `\
+<span class="code-comment"># Next.js 16 (App Router) in a box in a Web Worker:</span>
+<span class="code-comment"># server components render in the box, the client</span>
+<span class="code-comment"># component hydrates in the preview.</span>
+
+<span class="code-fn">npm</span> install
+<span class="code-fn">npm</span> run dev      <span class="code-comment"># next dev on :3000 (webpack); Next fetches</span>
+                 <span class="code-comment"># SWC's WebAssembly build the first time</span>
+
+<span class="code-comment"># app/page.js             server component</span>
+<span class="code-comment"># app/counter.js          'use client': click it, then edit</span>
+<span class="code-comment">#                         and watch the count survive</span>
+<span class="code-comment"># app/api/hello/route.js  route handler (server code);</span>
+<span class="code-comment"># app/api-demo.js         the page calls it with fetch()</span>
+
+<span class="code-fn">curl</span> -s localhost:3000/api/hello?name=you   <span class="code-comment"># from a second tab</span>
+
+<span class="code-fn">sed</span> -i <span class="code-string">'s/Next.js inside Lifo/Hello Next/'</span> app/page.js`;
+
+const CODE_TANSTACK_START = `\
+<span class="code-comment"># TanStack Start on Vite 8, in a box in a Web Worker.</span>
+
+<span class="code-fn">npm</span> install
+<span class="code-fn">npm</span> run dev      <span class="code-comment"># vite dev --port 3000</span>
+
+<span class="code-comment"># src/routes/index.tsx: the loader calls a server</span>
+<span class="code-comment"># function, which runs in the box while the page renders</span>
+<span class="code-comment"># on the server (and again on client navigation):</span>
+<span class="code-keyword">const</span> getServerInfo = <span class="code-fn">createServerFn</span>({ method: <span class="code-string">'GET'</span> })
+  .<span class="code-fn">handler</span>(<span class="code-keyword">async</span> () => ({ node: process.version }))
+
+<span class="code-comment"># Home / About are file-based routes; the counter shows</span>
+<span class="code-comment"># hydration. HMR, from a second tab ("+"):</span>
+<span class="code-fn">sed</span> -i <span class="code-string">'s/TanStack Start inside Lifo/Hello HMR/'</span> src/routes/index.tsx`;
+
+const CODE_CREATE_TANSTACK = `\
+<span class="code-comment"># The TanStack CLI, 1:1. It scaffolds, installs, runs</span>
+<span class="code-comment"># git init and generates the route tree with a full</span>
+<span class="code-comment"># vite build, all in the box.</span>
+
+<span class="code-fn">npx</span> @tanstack/cli@latest create my-app   <span class="code-comment"># or add --yes</span>
+<span class="code-fn">cd</span> my-app
+<span class="code-fn">npm</span> run dev
+
+<span class="code-comment"># The default template: TanStack Start, Tailwind CSS,</span>
+<span class="code-comment"># TanStack devtools. Edit from a second tab ("+"):</span>
+<span class="code-fn">sed</span> -i <span class="code-string">'s/Quick Start/Hello TanStack/'</span> src/routes/index.tsx`;
+
+const CODE_STATIC_ASSETS = `\
+<span class="code-comment"># How absolute URLs work in a preview.</span>
+
+<span class="code-fn">node</span> server.js   <span class="code-comment"># serves public/ on :8080, logs each request</span>
+
+<span class="code-comment"># The preview loads the page from /_sw/&lt;box&gt;/8080/, yet</span>
+<span class="code-comment"># everything it asks for by root-relative URL reaches the</span>
+<span class="code-comment"># box's server, which sees the plain paths it would get</span>
+<span class="code-comment"># on localhost:</span>
+&lt;img src=<span class="code-string">"/images/gradient.png"</span>&gt;          <span class="code-comment"># binary, from the box</span>
+background: <span class="code-fn">url</span>(<span class="code-string">/images/pattern.svg</span>)
+<span class="code-keyword">await</span> <span class="code-fn">fetch</span>(<span class="code-string">'/data/planets.json'</span>)
+<span class="code-keyword">await</span> <span class="code-fn">import</span>(<span class="code-string">'/js/lazy.js'</span>)
+<span class="code-keyword">new</span> <span class="code-fn">Worker</span>(<span class="code-string">'/js/worker.js'</span>)            <span class="code-comment"># its fetches too</span>
+<span class="code-fn">fetch</span>(<span class="code-string">'/api/echo'</span>, { method: <span class="code-string">'POST'</span> })
+&lt;a href=<span class="code-string">"/about.html"</span>&gt;                    <span class="code-comment"># navigation stays in</span>
+
+<span class="code-comment"># How: the service worker routes each request by the</span>
+<span class="code-comment"># page or worker that made it, not by its path. The page</span>
+<span class="code-comment"># runs a small script first that strips the prefix from</span>
+<span class="code-comment"># its own URL (routers see "/") and keeps links, forms,</span>
+<span class="code-comment"># reloads and new workers under its prefix.</span>`;
 
 const CODE_TINBASE = `\
 <span class="code-comment"># Local Supabase-style dev, entirely in Lifo: tinbase</span>
@@ -668,13 +816,23 @@ export const codeSnippets: Record<string, string> = {
 	git: CODE_GIT,
 	ffmpeg: CODE_FFMPEG,
 	python: CODE_PYTHON,
+	alpine: CODE_LINUX,
+	debian: CODE_LINUX,
+	nix: CODE_LINUX,
 	npm: CODE_NPM,
 	cli: CODE_CLI,
 	'lifo-pkg': CODE_LIFO_PKG,
 	'build-pkg': CODE_BUILD_PKG,
 	'vite-react': CODE_VITE_REACT,
 	'vite-react-ts': CODE_VITE_REACT_TS,
+	bun: CODE_BUN,
+	'claude-code': CODE_CLAUDE_CODE,
 	'create-vite': CODE_CREATE_VITE,
+	'create-next-app': CODE_CREATE_NEXT_APP,
+	'next-app': CODE_NEXT_APP,
+	'create-tanstack': CODE_CREATE_TANSTACK,
+	'tanstack-start': CODE_TANSTACK_START,
+	'static-assets': CODE_STATIC_ASSETS,
 	express: CODE_EXPRESS,
 	tinbase: CODE_TINBASE,
 	pglite: CODE_PGLITE,

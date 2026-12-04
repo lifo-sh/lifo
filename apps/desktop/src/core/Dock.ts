@@ -18,6 +18,7 @@ interface DockDeps {
   registry: AppRegistry;
   settings: Settings;
   ctx: () => AppContext;
+  /** Pinned app ids, in order. Read on every render, so changing it in place (the API) and emitting dock:change is enough. */
   pinned: string[];
   trashCount: () => number;
   moveToTrash: (paths: string[]) => void;
@@ -30,6 +31,8 @@ export class Dock {
   private label: HTMLElement;
   private icons: HTMLElement[] = [];
   private launching = new Set<string>();
+  /** Where the pointer is over the Dock (null when it isn't), so a re-render keeps the magnification. */
+  private pointerX: number | null = null;
 
   constructor(root: HTMLElement, private d: DockDeps) {
     this.bar = h('div', { class: 'lf-dock-bar', role: 'toolbar', 'aria-label': 'Dock' });
@@ -45,18 +48,19 @@ export class Dock {
       return el?.querySelector('.lf-dock-icon')?.getBoundingClientRect() ?? null;
     };
 
-    for (const ev of ['window:open', 'window:close', 'window:minimize', 'window:restore', 'window:focus', 'trash:change'] as const) {
-      d.bus.on(ev, (data) => {
-        if (ev === 'window:open') this.launching.delete((data as { appId: string }).appId);
-        this.render();
-      });
+    for (const ev of ['window:open', 'window:close', 'window:minimize', 'window:restore', 'window:focus', 'trash:change', 'dock:change', 'app:register', 'app:unregister'] as const) {
+      d.bus.on(ev, () => this.render());
     }
     d.bus.on('app:launch', ({ appId }) => this.bounce(appId));
     d.settings.onChange(() => this.render());
     window.addEventListener('resize', () => this.render());
 
-    this.bar.addEventListener('pointermove', (e) => this.magnify(e.clientX));
+    this.bar.addEventListener('pointermove', (e) => {
+      this.pointerX = e.clientX;
+      this.magnify(e.clientX);
+    });
     this.bar.addEventListener('pointerleave', () => {
+      this.pointerX = null;
       this.magnify(null);
       this.label.classList.remove('visible');
     });
@@ -130,6 +134,13 @@ export class Dock {
       if (raw) this.d.moveToTrash(JSON.parse(raw));
     });
     this.bar.append(trash);
+    // A click re-renders the Dock (the app opens, focus moves): keep the icons under the pointer
+    // magnified, at once, instead of shrinking back and growing again.
+    // Twice: the second pass measures the icons at their magnified positions, as a pointer move would.
+    if (this.pointerX !== null) {
+      this.magnify(this.pointerX, true);
+      this.magnify(this.pointerX, true);
+    }
   }
 
   private item(icon: string, label: string, attrs: Record<string, string>): HTMLElement {
@@ -181,18 +192,22 @@ export class Dock {
     return items;
   }
 
+  /**
+   * An app that wasn't running is launching: one short bounce, like macOS (apps here open at
+   * once, so there's nothing to keep bouncing for). A running app only comes forward.
+   */
   private bounce(appId: string): void {
     if (this.d.wm.getWindowsByApp(appId).length || reducedMotion()) return;
     this.launching.add(appId);
-    this.render();
+    this.bar.querySelector(`[data-app="${CSS.escape(appId)}"]`)?.classList.add('bouncing');
     setTimeout(() => {
       this.launching.delete(appId);
-      this.render();
-    }, 1400);
+      this.bar.querySelector(`[data-app="${CSS.escape(appId)}"]`)?.classList.remove('bouncing');
+    }, 700);
   }
 
   /** macOS-style magnification: icons near the pointer grow along a cosine curve. */
-  private magnify(x: number | null): void {
+  private magnify(x: number | null, instant = false): void {
     const base = this.size();
     const max = this.d.settings.get('magnification') && !compactMode() && !reducedMotion() ? Math.max(base, this.d.settings.get('magnifiedSize')) : base;
     const range = base * 3;
@@ -204,7 +219,9 @@ export class Dock {
         const d = Math.abs(x - (r.left + r.width / 2));
         if (d < range) s = base + (max - base) * Math.cos((d / range) * (Math.PI / 2));
       }
+      if (instant) icon.style.transition = 'none';
       icon.style.width = icon.style.height = `${s}px`;
     }
+    if (instant) requestAnimationFrame(() => this.icons.forEach((i) => ((i.querySelector('.lf-dock-icon') as HTMLElement).style.transition = '')));
   }
 }

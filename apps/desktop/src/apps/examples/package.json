@@ -1,0 +1,24 @@
+{
+  "name": "@lifo-sh/desktop-app-examples",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real projects to run: React, Next.js, Express, Expo and more, each in a Terminal with the Browser beside it.",
+  "type": "module",
+  "lifo": {
+    "app": {
+      "id": "examples",
+      "name": "Examples",
+      "icon": "icon.svg",
+      "entry": "ExamplesApp.ts",
+      "window": {
+        "width": 900,
+        "height": 620,
+        "minWidth": 460,
+        "minHeight": 320,
+        "chrome": "unified",
+        "singleton": true
+      },
+      "launchAtStartup": true
+    }
+  }
+}
