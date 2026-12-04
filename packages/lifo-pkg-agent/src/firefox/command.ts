@@ -88,6 +88,7 @@ function resolvePath(ctx: CommandContext, p: string) {
 }
 
 function pageLine(p: PageInfo) {
+  if (p.error) return `${c.red('✗')} ${c.bold(p.title || 'Problem loading page')}  ${c.dim(p.url)}  ${c.dim(`(${p.error})`)}`;
   return `${c.green('✓')} ${c.bold(p.title || '(untitled)')}  ${c.dim(p.url)}`;
 }
 
