@@ -15,6 +15,7 @@
     "@lifo-sh/ui": "workspace:*",
     "@xterm/xterm": "^5.5.0",
     "lifo-pkg-agent": "workspace:*",
+    "lifo-adapter-next": "workspace:*",
     "lifo-pkg-git": "workspace:*",
     "lifo-pkg-less": "workspace:*",
     "lifo-pkg-nano": "workspace:*",
