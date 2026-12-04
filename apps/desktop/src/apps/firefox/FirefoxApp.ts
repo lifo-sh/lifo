@@ -78,6 +78,8 @@ export class FirefoxInstance implements AppInstance {
       wispUrl: relayUrl,
       noRelayMessage: MESSAGES['no-relay'],
       onStatus: (text, state) => !this.gone && this.status(text, state, state === 'error'),
+      // The desktop's box: localhost and /etc/hosts names reach its servers before the relay.
+      box: this.ctx.box.sandbox,
     });
     // Keep the status panel over the iframe while Gecko boots.
     this.body.append(this.statusEl);
