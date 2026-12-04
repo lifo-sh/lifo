@@ -1,3 +1,9 @@
+## 0.10.41
+
+### Patch Changes
+
+- `browser-metro --editor`: the nativewind shim exports `colorScheme.get()`, `.set()` and `.toggle()` (lifo-sh/lifo#172). A theme toggle that calls `colorScheme.set()` (every converted Lovable app does, through its `.dark` bridge) flipped only its icon in editor artboards; the screens stayed light. Now every artboard switches, as it does on a phone.
+
 ## 0.10.40
 
 ### Patch Changes
