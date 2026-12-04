@@ -16,6 +16,7 @@
 
 ### Patch Changes
 
+- `child_process`: `util.promisify(exec)` and `util.promisify(execFile)` resolve to `{ stdout, stderr }` with `.child`, as in Node, and the registry question (`npm config get registry`) is answered when asked asynchronously too. Next.js 16.5 asks it that way before downloading its WebAssembly compiler, which failed with "Failed to get registry from npm".
 - `node`: a box program's unhandled rejection ends that program, never the Node host (#137).
 - `stream`: a Transform emits 'finish' before 'end', and `finished()`/`pipeline()` call back without an error on success, so webpack stores its pack cache (#138).
 - `zlib`: compression streams flush, and stay valid after a flush (#155).

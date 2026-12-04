@@ -60,6 +60,47 @@ describe('questions a box answers without running a command', () => {
 		expect(cp.spawnSync('npm', ['config', 'get', 'registry'], { encoding: 'utf8' })).toMatchObject({ status: 0, stdout: 'https://registry.example.com/\n' });
 		expect(() => cp.execSync('npm config get prefix')).toThrow(/ENOSYS|can't run/);
 	});
+
+	it('answers the same question asked asynchronously, without running npm', async () => {
+		// Next.js 16.5: (await promisify(execFile)('npm', ['config', 'get', 'registry', '--no-workspaces'])).stdout
+		const ran: string[] = [];
+		const cp = createChildProcess(
+			async (line) => { ran.push(line); return ''; },
+			async (line) => { ran.push(line); return { stdout: '', stderr: "npm: unknown command 'config'", code: 1 }; },
+			{ env: { NPM_REGISTRY: 'https://registry.example.com' } },
+		);
+		const { promisify } = await import('../../src/node-compat/util.js');
+		const execFileP = promisify(cp.execFile as never) as (f: string, a: string[], o?: object) => Promise<{ stdout: string; stderr: string }>;
+		expect((await execFileP('npm', ['config', 'get', 'registry', '--no-workspaces'])).stdout).toBe('https://registry.example.com/\n');
+		expect((await execFileP('npm', ['config', 'get', 'registry'], { env: {} })).stdout).toBe('https://registry.npmjs.org/\n');
+		const viaCallback = await new Promise<string>((res) => cp.exec('pnpm config get registry', (_e, out) => res(out)));
+		expect(viaCallback).toBe('https://registry.example.com/\n');
+		expect(ran).toEqual([]);
+	});
+});
+
+describe('promise forms of exec and execFile (util.promisify)', () => {
+	const cp = createChildProcess(undefined, async (line) =>
+		line.startsWith('fail') ? { stdout: 'partial', stderr: 'boom', code: 2 } : { stdout: `ran ${line}`, stderr: 'warn', code: 0 },
+	);
+
+	it('resolve to { stdout, stderr } and carry the child, as in Node', async () => {
+		const { promisify } = await import('../../src/node-compat/util.js');
+		const execP = promisify(cp.exec as never) as (c: string, o?: object) => Promise<{ stdout: string; stderr: string }> & { child?: unknown };
+		const execFileP = promisify(cp.execFile as never) as (f: string, a?: string[], o?: object) => Promise<{ stdout: string; stderr: string }> & { child?: unknown };
+
+		const pending = execFileP('echo', ['hi'], { cwd: '/w' });
+		expect(pending.child).toBeDefined();
+		expect(await pending).toEqual({ stdout: 'ran echo hi', stderr: 'warn' });
+		expect(await execP('ls -la')).toEqual({ stdout: 'ran ls -la', stderr: 'warn' });
+		expect(await execFileP('pwd')).toEqual({ stdout: 'ran pwd', stderr: 'warn' });
+	});
+
+	it('reject with an error that has stdout and stderr', async () => {
+		const { promisify } = await import('../../src/node-compat/util.js');
+		const execP = promisify(cp.exec as never) as (c: string) => Promise<unknown>;
+		await expect(execP('fail now')).rejects.toMatchObject({ stdout: 'partial', stderr: 'boom' });
+	});
 });
 
 describe('node runs queued children after the program ends', () => {

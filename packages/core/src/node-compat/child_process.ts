@@ -3,6 +3,9 @@ import { Buffer } from './buffer.js';
 import { Readable, Writable } from './stream.js';
 import { resolve } from '../utils/path.js';
 
+/** util.promisify.custom (a registered symbol, the same one util.ts and Node use). */
+const PROMISIFY_CUSTOM = Symbol.for('nodejs.util.promisify.custom');
+
 type ExecuteCapture = (input: string, opts?: { cwd?: string }) => Promise<string>;
 type ExecuteCaptureResult = (input: string, opts?: { cwd?: string }) => Promise<{ stdout: string; stderr: string; code: number }>;
 
@@ -152,6 +155,8 @@ export function createChildProcess(
     cwd: string | undefined,
     cb?: (err: Error | null, stdout: string, stderr: string) => void,
     sinks: OutputSinks = {},
+    /** The child's env option, for the questions knownAnswer reads from it. */
+    env?: Record<string, string | undefined>,
   ): void {
     // 'spawn' means the command started, so a command that doesn't exist never gets one (only
     // 'error', as in Node: execa waits for 'exit' forever after a 'spawn'). A missing command
@@ -170,7 +175,13 @@ export function createChildProcess(
       let err: Error | null = null;
       let code = 0;
       try {
-        if (executeCaptureResult) {
+        // The same read-only questions execSync answers, asked asynchronously: Next.js 16.5 runs
+        // `npm config get registry` with execFile before it downloads its WebAssembly compiler,
+        // and the box's npm has no `config` command.
+        const known = knownAnswer(cmdLine, env ?? hooks.env ?? {});
+        if (known !== null) {
+          out = known;
+        } else if (executeCaptureResult) {
           const at = childCwd(cwd);
           const r = await executeCaptureResult(cmdLine, at ? { cwd: at } : undefined);
           out = r.stdout; errOut = r.stderr; code = r.code;
@@ -243,10 +254,10 @@ export function createChildProcess(
     optionsOrCb?: Record<string, unknown> | ((err: Error | null, stdout: string, stderr: string) => void),
     cb?: (err: Error | null, stdout: string, stderr: string) => void,
   ): EventEmitter {
-    const options = (typeof optionsOrCb === 'object' ? optionsOrCb : {}) as { cwd?: string };
+    const options = (typeof optionsOrCb === 'object' ? optionsOrCb : {}) as { cwd?: string; env?: Record<string, string | undefined> };
     const callback = typeof optionsOrCb === 'function' ? optionsOrCb : cb;
     const child = makeChild();
-    drive(child, cmd, options.cwd, callback);
+    drive(child, cmd, options.cwd, callback, {}, options.env);
     return child;
   }
 
@@ -258,10 +269,10 @@ export function createChildProcess(
   ): EventEmitter {
     const args = Array.isArray(argsOrOpts) ? argsOrOpts : [];
     const rest = Array.isArray(argsOrOpts) ? optsOrCb : argsOrOpts;
-    const options = (typeof rest === 'object' ? rest : {}) as { cwd?: string };
+    const options = (typeof rest === 'object' ? rest : {}) as { cwd?: string; env?: Record<string, string | undefined> };
     const callback = typeof rest === 'function' ? rest : typeof optsOrCb === 'function' ? optsOrCb : cb;
     const child = makeChild();
-    drive(child, [file, ...args].map(quoteArg).join(' '), options.cwd, callback);
+    drive(child, [file, ...args].map(quoteArg).join(' '), options.cwd, callback, {}, options.env);
     return child;
   }
 
@@ -271,7 +282,7 @@ export function createChildProcess(
     maybeOpts?: Record<string, unknown>,
   ): EventEmitter {
     const args = Array.isArray(argsOrOpts) ? argsOrOpts : [];
-    const options = ((Array.isArray(argsOrOpts) ? maybeOpts : argsOrOpts) || {}) as { cwd?: string };
+    const options = ((Array.isArray(argsOrOpts) ? maybeOpts : argsOrOpts) || {}) as { cwd?: string; env?: Record<string, string | undefined> };
     const child = makeChild();
     child.spawnfile = command;
     child.spawnargs = [command, ...args];
@@ -289,7 +300,7 @@ export function createChildProcess(
       const fd = Array.isArray(stdio) ? stdio[i] : undefined;
       return typeof fd === 'number' && fd > 2 ? hooks.outputTo?.(fd) ?? null : null;
     };
-    drive(child, [command, ...args].map(quoteArg).join(' '), options.cwd, undefined, { out: sink(1), err: sink(2) });
+    drive(child, [command, ...args].map(quoteArg).join(' '), options.cwd, undefined, { out: sink(1), err: sink(2) }, options.env);
     return child;
   }
 
@@ -384,6 +395,32 @@ export function createChildProcess(
     const opts = ((Array.isArray(args) ? options : args) ?? {}) as ForkOptions;
     return forkNode(String(modulePath), argv, opts);
   }
+
+  // Node's promise forms (`util.promisify(exec)` / `util.promisify(execFile)`): they resolve to
+  // { stdout, stderr }, not to stdout alone as a plain promisify would, carry the child as
+  // `.child`, and reject with an error that has stdout and stderr on it. Next.js 16.5 reads
+  // `(await promisify(execFile)(...)).stdout` to find the npm registry.
+  type Done = (err: Error | null, stdout: string, stderr: string) => void;
+  const promiseForm = (start: (done: Done) => EventEmitter) => {
+    let child: EventEmitter | undefined;
+    const promise = new Promise<{ stdout: string; stderr: string }>((resolvePromise, reject) => {
+      child = start((err, stdout, stderr) => {
+        if (err) reject(Object.assign(err, { stdout, stderr }));
+        else resolvePromise({ stdout, stderr });
+      });
+    });
+    return Object.assign(promise, { child });
+  };
+  Object.defineProperty(exec, PROMISIFY_CUSTOM, {
+    value: (cmd: string, options?: Record<string, unknown>) =>
+      promiseForm((done) => (options ? exec(cmd, options, done) : exec(cmd, done))),
+  });
+  Object.defineProperty(execFile, PROMISIFY_CUSTOM, {
+    value: (file: string, args?: string[] | Record<string, unknown>, options?: Record<string, unknown>) =>
+      promiseForm((done) =>
+        Array.isArray(args) ? execFile(file, args, options ?? {}, done) : execFile(file, args ?? {}, done),
+      ),
+  });
 
   return { exec, execFile, spawn, spawnSync, execSync, execFileSync, fork, ChildProcess };
 }
