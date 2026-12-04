@@ -1,5 +1,11 @@
 # lifo-sh
 
+## 0.11.1
+
+### Patch Changes
+
+- `npx lifo-sh` installs again. It depended on lifo-pkg-vi, -nano and -less 0.1.4, which were published with a `workspace:*` peer dependency npm cannot install; it now depends on 0.1.5. Broken since 0.10.x.
+
 ## 0.10.36
 
 ### Patch Changes

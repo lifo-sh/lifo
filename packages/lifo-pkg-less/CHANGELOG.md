@@ -1,5 +1,11 @@
 # lifo-pkg-less
 
+## 0.1.5
+
+### Patch Changes
+
+- Republished with pnpm: 0.1.4 on npm carries `"@lifo-sh/core": "workspace:*"` as its peer dependency, which npm cannot install (`Unsupported URL Type "workspace:"`), so `npx lifo-sh` failed to install. No code changes.
+
 ## 0.1.4
 
 ### Patch Changes
