@@ -119,7 +119,9 @@ export function mount(el, win, ctx) {
 ```
 
 `win` is the window: `win.id`, `win.arg` (what it was opened with: a file, a URL),
-`win.setTitle()`, `win.close()`. `ctx` is [everything an app gets](#what-an-app-gets).
+`win.setTitle()`, `win.close()`, and what it needs to [come back after a
+reload](#saving-a-windows-state) (`win.onSaveState()`, `win.restored`, `win.restoredState`).
+`ctx` is [everything an app gets](#what-an-app-gets).
 
 ### 3. An icon
 
@@ -235,6 +237,8 @@ export function createInstance(ctx, arg) {
     onResize() {},                     // the window was resized
     focus() {},                        // the window came to the front
     openArg(arg) {},                   // a singleton app was opened again with an argument
+    saveState: () => ({ dirty }),      // kept in the session (see below)
+    restoreState(state) {},            // reopened from the session, before mount()
   };
 }
 
@@ -247,6 +251,73 @@ export function commands(ctx) {
 Menus from `getMenus()` join the standard File, Edit, View, Window and Help menus while the app
 is in front. For a menu that stays whatever is in front, use `ctx.desktop.menu.add()`.
 
+## Saving a window's state
+
+The desktop saves its session (every open window, where it is, and what's in it) to a file in
+the box as windows change, and reopens it when the desktop starts and when a
+[snapshot](desktop.md#snapshots-save-and-restore-the-whole-desktop) is restored. Every window
+comes back on its own: the desktop launches its app again with the argument the window was
+opened with, then puts the window back at its bounds, in its place in the stacking order,
+maximized or minimized as it was. An app that does nothing more is reopened as if it was just
+launched with that argument.
+
+To bring back more (the folder a window moved on to, the tab that was in front), save it. The
+full form has a pair of methods; the desktop calls `saveState()` whenever it saves the session,
+and on reopening calls `restoreState(state)` after `createInstance()` and before `mount()`, with
+what `saveState()` returned:
+
+```js
+export function createInstance(ctx, arg) {
+  let folder = arg ?? '/home/user';
+  return {
+    appId: 'files',
+    saveState: () => ({ folder }),                       // any JSON value; undefined saves nothing
+    restoreState(state) { if (state?.folder) folder = state.folder; },
+    mount(el, win) { /* show folder */ },
+    unmount() {},
+    getTitle: () => 'Files',
+  };
+}
+```
+
+The short form gets the same through `win`: register what to save with `win.onSaveState(fn)`,
+and read it back from `win.restoredState` (`win.restored` is true when the window is being
+reopened):
+
+```js
+export function mount(el, win) {
+  let count = win.restoredState?.count ?? 0;
+  const btn = Object.assign(document.createElement('button'), { onclick: () => (btn.textContent = ++count) });
+  btn.textContent = count;
+  el.append(btn);
+  win.onSaveState(() => ({ count }));
+}
+```
+
+A few rules:
+
+- **Keep it small and quick.** It's JSON in a file the desktop rewrites often. Save where a
+  window is (a path, a URL, a tab), not its content: files belong in files.
+- **It's called often.** After window events and every two seconds (the file is only written
+  when something changed), so don't do work in `saveState()`; return what you have.
+- **An argument that acts** (run a command, start a job) would act again when the window is
+  reopened with it. Implement `restoreState()` (or check `win.restored`) to know it's a reopening:
+  the Terminal ignores a `run:` argument then, and Examples doesn't run the example again.
+- **Things move.** A saved path may be gone after a restore; check, and fall back.
+- **Nothing to do for older apps.** An app without these is reopened with its argument, as
+  before. A `saveState()` that throws, or returns something JSON can't hold, saves nothing for
+  that window; a `restoreState()` that throws opens the window without its state.
+
+The system apps save: Finder its folder (and Show Hidden Files), Terminal each tab's directory,
+the tab in front and the text size, Code its project, open files and the file in front, Browser
+the page (a box server, a URL or an HTML file), Firefox the page, TextEdit its file, Activity
+Monitor and System Settings the view or pane they show. None of them saves unsaved text,
+terminal scrollback or running processes.
+
+For a preference that belongs to the app rather than a window (a view mode, a sort order), use
+`ctx.settings.appPref(appId, key, fallback)` and `ctx.settings.setAppPref(appId, key, value)`:
+they're kept in the desktop's preferences file in the box, with the desktop's own settings.
+
 ## What an app gets
 
 `ctx` is the same object the system apps get:
@@ -256,7 +327,7 @@ is in front. For a menu that stays whatever is in front, use `ctx.desktop.menu.a
 | `ctx.desktop` | The [desktop API](desktop.md#from-the-page-windowlifodesktop): `windows` (list, focus, move, resize, snap, close, create), `apps` (list, launch, install, quit), `open(target)`, `notify()`, `dock`, `menu.add()`, `examples`, and `on(event, handler)` for window, app, Dock and notification events. |
 | `ctx.box` | The Lifo box behind the whole desktop: `ctx.box.vfs` (its files), `ctx.box.run(line, cwd)` (a shell command, with its output), `ctx.box.processes`, `ctx.box.ports()`, `ctx.box.previewUrl(port)` (a URL that shows a server in the box), `ctx.box.sandbox` (the full [Sandbox API](../reference/sandbox.md)). |
 | `ctx.files` | Finder's file operations, with their dialogs: new file or folder, rename, move to the Trash. |
-| `ctx.settings` | `theme()` (`"dark"` or `"light"`) and `onChange()`. |
+| `ctx.settings` | `theme()` (`"dark"` or `"light"`) and `onChange()`; `appPref(appId, key, fallback)` and `setAppPref(appId, key, value)` for the app's own preferences, kept in the box (`~/Library/Preferences/lifo.desktop.json`). |
 | `ctx.launch(appId, arg)`, `ctx.open(path)` | Open another app, or a file with the app for it. |
 
 ```js
@@ -286,8 +357,11 @@ and reaches the desktop with the `desktop` command or `globalThis.lifo.desktop`.
 - **Launch.** From the Dock, Spotlight, Finder (double-click its bundle, or a file of a type it
   opens), `desktop open <id> [arg]`, `desktop open <file>`, `desktop open <scheme>://…`, or
   `ctx.launch()`.
-- **At startup.** Apps with `launchAtStartup`, or switched on in System Settings > Login Items,
-  open when the desktop starts. The person's choice is remembered and wins over the manifest.
+- **At startup.** The windows that were open last time are reopened (see
+  [Saving a window's state](#saving-a-windows-state)). When there are none to reopen (a first
+  start, or Reopen windows switched off), apps with `launchAtStartup`, or switched on in System
+  Settings > Login Items, open instead. The person's choice is kept in the box and wins over the
+  manifest; an app they switched on also opens next to reopened windows.
 - **One window or many.** By default every launch opens a new window (⌥N too), each with its own
   instance. A `singleton` app has one: launching it again brings it forward and calls
   `openArg(arg)` when there's an argument.
@@ -306,6 +380,8 @@ and reaches the desktop with the `desktop` command or `globalThis.lifo.desktop`.
 /Applications/Finder.app           a link to /System/Applications/Finder.app
 /Applications/Clock.app/           an installed app: the package, as installed
 /usr/lib/node_modules/             where npm install -g puts packages (not saved with the box)
+~/Library/Preferences/lifo.desktop.json                    the desktop's settings, apps' preferences
+~/Library/Application Support/Lifo Desktop/session.json    the open windows and their saved state
 ```
 
 As on a Mac, `/Applications` lists every app: installed ones are there, system ones are linked

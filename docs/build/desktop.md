@@ -98,10 +98,17 @@ selection back. It works with a mouse, a pen or a finger. The selected icons the
 Enter (or ⌘↓) opens them, ⌘⌫ or Delete moves them to the Trash, dragging one drags them all, and
 ⌘A (Ctrl+A) selects every icon. Finder's icon and list views select the same way.
 
-## Login items
+## Login items and reopened windows
 
-Apps can open when the desktop starts. Finder and Examples do by default; System Settings >
-Login Items turns any app on or off, and the choice is kept in this browser. From code:
+Like a Mac, the desktop reopens the windows you left open: a reload brings each one back where it
+was, maximized or minimized as it was, in the same order and with the same window in front, and
+showing what it showed (Finder's folder, a Terminal's tabs and directories, Code's project and
+files, the Browser's page). System Settings > Login Items > Reopen windows turns that off.
+
+Login items are the apps that open when there's nothing to reopen: the first time the desktop
+starts, or with Reopen windows off. Finder and Examples are login items by default; System
+Settings > Login Items turns any app on or off. An app you switched on there also opens next to
+reopened windows, when it has none of its own. From code:
 `desktop.apps.setLaunchAtStartup('terminal', true)`, and `AppInfo.launchAtStartup` says
 whether an app opens at startup. Apps open in the order they're registered, so the last one is
 in front.
@@ -152,6 +159,8 @@ On phones and narrow windows (compact mode) every window fills the work area and
 | `desktop events [--json] [kind...]` | Print desktop events as they happen until Ctrl+C. |
 | `desktop examples` | The example projects, with their ports and whether they're running. |
 | `desktop examples open <id> [--fresh] [--wait]` | Run one (see [Examples](#examples)). `--wait` returns once the Browser is open. |
+| `desktop snapshot save [file] [--full]` | Save the box with the desktop in it as a `.tar.gz` in the box (default `lifo-desktop-<time>.tar.gz` here). `--full` keeps `node_modules` and `.cache`. See [Snapshots](#snapshots-save-and-restore-the-whole-desktop). |
+| `desktop snapshot restore <file> [--force]` | Bring the desktop back to a snapshot. `--force` closes windows without asking about unsaved changes. |
 
 `desktop open` decides what you meant in this order: an app id or name (`terminal`,
 `TextEdit`); a path (`/…`, `~/…`, `./…`, or a name that exists in the current directory),
@@ -192,6 +201,68 @@ desktop events window --json
 {"event":"window:focus","windowId":"w2","appId":"terminal","time":1764412800000}
 {"event":"window:move","windowId":"w2","appId":"terminal","x":406,"y":220,"time":1764412801520}
 ```
+
+## Snapshots: save and restore the whole desktop
+
+The desktop keeps its state in its box, like a Mac keeps yours in `~/Library`, so a snapshot of
+the box is a snapshot of the desktop:
+
+| In the box | What it holds |
+|---|---|
+| `~/Library/Preferences/lifo.desktop.json` | Settings: appearance, wallpaper, Dock size and magnification, desktop icons, login items, Reopen windows; each app's last window size and position; apps' own preferences (Finder's icon or list view). |
+| `~/Library/Application Support/Lifo Desktop/session.json` | The open windows, back to front: each one's app, the argument it was opened with, bounds, minimized, maximized (and where it goes back to), which one has focus, and the app's own state. Saved as windows change. |
+| `/Applications`, `/System/Applications` | Installed apps, and the system apps' bundles. |
+| everything else | Your files. |
+
+A snapshot is the box's `tar.gz` with a `lifo-snapshot.json` manifest (working directory,
+environment, when it was saved), the same format `Sandbox.exportSnapshot()` writes, so it also
+restores in Node and the CLI (as files). Folders named `node_modules` and `.cache` are left out
+unless you ask for them: `npm install` brings them back, they'd make a snapshot many times
+bigger, and the box doesn't keep `node_modules` across reloads either. A fresh desktop's snapshot
+is about 45 KB.
+
+**From the menu.** Lifo menu > Save Snapshot… downloads `lifo-desktop-<time>.tar.gz` (Save
+Everything keeps `node_modules` and `.cache` too). Lifo menu > Restore Snapshot… picks one and,
+once you confirm, brings the desktop back to it.
+
+**From a shell.**
+
+```bash
+desktop snapshot save ~/Downloads/before.tar.gz   # saved ~/Downloads/before.tar.gz (44.9 KB, 4 windows)
+desktop snapshot save --full                      # with node_modules and caches
+desktop snapshot restore ~/Downloads/before.tar.gz
+```
+
+**From the page.**
+
+```js
+const desktop = window.lifo.desktop;
+
+// Set the desktop up, then save it.
+desktop.apps.launch('terminal', '/home/user/Projects');
+desktop.windows.snap('terminal', 'right');
+const bytes = await desktop.snapshot.save(); // Uint8Array, a .tar.gz
+const url = URL.createObjectURL(new Blob([bytes], { type: 'application/gzip' }));
+Object.assign(document.createElement('a'), { href: url, download: 'my-desktop.tar.gz' }).click();
+
+// Later, or in another browser: the same files, settings and windows.
+const file = await fetch('/my-desktop.tar.gz').then((r) => r.blob());
+const { windows, savedAt } = await desktop.snapshot.restore(file); // a Blob, an ArrayBuffer or bytes
+console.log(`back to ${savedAt}:`, windows.map((w) => w.title));
+```
+
+Restoring happens in the page, without a reload. The open windows close first; an app with
+unsaved changes asks, and if you cancel, nothing is restored (the promise rejects with
+`refused`; `{ force: true }` closes them anyway). Then the snapshot's files are written into the
+box, and the desktop reads its preferences and apps again and reopens the snapshot's windows,
+which get new ids. A restore adds to the box: files in the snapshot replace the ones at the same
+paths, files it doesn't have stay. A window of an app the desktop doesn't have (one a host page
+registers with `apps.register()`) waits, and opens when that app is registered; `waiting` lists
+those apps.
+
+What a snapshot doesn't hold: running processes and servers (a Terminal comes back in its
+directory, not running what it ran), unsaved edits, terminal scrollback, Firefox's history and
+cookies, and anything kept outside the box.
 
 ## From the page: `window.lifo.desktop`
 
@@ -267,6 +338,10 @@ interface DesktopAPI {
   notify(text | { title?, body?, appId?, timeout?, onClick? }): { id, close() };
   dock: { pinned(): string[]; pin(appId, index?): string[]; unpin(appId): string[] };
   menu: { add({ label, items: [{ label, action?, shortcut?, separator?, disabled? }] }): () => void };
+  snapshot: {
+    save({ full?, exclude? }?): Promise<Uint8Array>;   // the box as a .tar.gz, with the desktop in it
+    restore(data: Uint8Array | ArrayBuffer | Blob, { force? }?): Promise<{ savedAt, windows: WindowInfo[], waiting: string[] }>;
+  };
   on(event, handler): () => void;
   events: string[];
 }
@@ -409,7 +484,14 @@ Firefox needs three things. When one is missing, the window says which and how t
 ## Limits
 
 - Apps added with `apps.register()` / `desktop register`, and Dock changes made through the API,
-  last for the session; installed app packages stay.
+  last for the session; installed app packages stay. The Dock's pinned apps aren't in the
+  preferences file, so a snapshot doesn't carry them either.
+- A snapshot holds files, settings and windows, not running processes, unsaved edits or terminal
+  scrollback. Restoring adds to the box rather than replacing it, and a snapshot file saved in
+  the box is part of the next snapshot.
+- The box saves its files to IndexedDB about a second after they change, so the box's copy of a
+  change made just before a reload can be missing; the desktop keeps a copy of its preferences
+  and session in localStorage for that (and to paint its splash screen before the box loads).
 - An app's entry is one ES module: relative imports inside a package aren't resolved, so bundle
   an app that has more than one file of code. `desktop install` takes npm packages and folders,
   not URLs.

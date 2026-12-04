@@ -416,6 +416,16 @@ class ActivityInstance implements AppInstance {
     return 'Activity Monitor';
   }
 
+  /** The session keeps the view it shows. */
+  saveState(): unknown {
+    return { tab: this.tab };
+  }
+
+  restoreState(state: unknown): void {
+    const tab = (state as { tab?: unknown } | undefined)?.tab;
+    if (typeof tab === 'string') this.openArg(tab);
+  }
+
   /** `desktop open activity processes`: show that view. */
   openArg(arg: string): void {
     if (TABS.some((t) => t.id === arg)) {

@@ -84,6 +84,21 @@ export interface AppInstance {
   canClose?(): boolean | Promise<boolean>;
   /** Called after the window was resized (terminals refit). */
   onResize?(): void;
+  /**
+   * What to keep of this window in the desktop's session (and so in a snapshot of the box): any
+   * JSON value, like the folder a Finder window shows or a Terminal's working directory. Called
+   * whenever the desktop saves the session, so keep it quick. Return undefined to keep only the
+   * argument the window was opened with.
+   */
+  saveState?(): unknown;
+  /**
+   * The window is being reopened from a saved session (a reload, a restored snapshot). Called
+   * after createInstance() and before mount(), with what saveState() returned then (undefined
+   * when it returned nothing). Without it, the window just opens again with its argument, as if
+   * it were launched; implement it when the argument does something you don't want done twice
+   * (runs a command, say).
+   */
+  restoreState?(state: unknown): void;
 }
 
 // ─── Menu ───
@@ -115,4 +130,6 @@ export interface WindowState {
   minimized: boolean;
   maximized: boolean;
   zIndex: number;
+  /** What the window's app was launched with (a path, a URL, a pane); the session reopens it with this. */
+  arg?: string;
 }

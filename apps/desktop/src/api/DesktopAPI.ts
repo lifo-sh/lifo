@@ -20,6 +20,8 @@ import {
   type NotificationHandle,
   type NotifyOptions,
   type Rect,
+  type SnapshotRestoreOptions,
+  type SnapshotSaveOptions,
   type WindowInfo,
   type WindowTarget,
 } from './types';
@@ -81,6 +83,20 @@ export interface DesktopDeps {
     get(id: string): ExampleInfo | null;
     open(id: string, opts: OpenExampleOptions): Promise<ExampleRun>;
   };
+  /** Desktop snapshots (src/core/snapshot.ts). */
+  snapshots: {
+    save(opts: SnapshotSaveOptions): Promise<Uint8Array>;
+    restore(data: Uint8Array, opts: SnapshotRestoreOptions): Promise<{ savedAt: string | null; opened: WindowLike[]; waiting: { appId: string }[] }>;
+  };
+}
+
+/** Bytes from what snapshot.restore() takes: a Uint8Array, an ArrayBuffer (or a view of one), or a Blob/File. */
+async function bytesOf(data: unknown): Promise<Uint8Array> {
+  if (data instanceof Uint8Array) return data;
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  if (typeof Blob !== 'undefined' && data instanceof Blob) return new Uint8Array(await data.arrayBuffer());
+  throw invalid('restore takes the snapshot as a Uint8Array, an ArrayBuffer or a Blob');
 }
 
 const EVENT_NAMES: Record<DesktopEventName, true> = {
@@ -429,6 +445,23 @@ export function createDesktopAPI(d: DesktopDeps): DesktopAPI {
       add(menu) {
         if (!menu || typeof menu.label !== 'string' || !Array.isArray(menu.items)) throw invalid('a menu needs a label and items');
         return d.addMenu(menu);
+      },
+    },
+
+    snapshot: {
+      async save(opts = {}) {
+        if (opts === null || typeof opts !== 'object') throw invalid('save takes { full?, exclude? }');
+        if (opts.exclude !== undefined && (!Array.isArray(opts.exclude) || !opts.exclude.every((e) => typeof e === 'string'))) throw invalid('exclude is a list of folder names');
+        return d.snapshots.save({ full: !!opts.full, ...(opts.exclude && { exclude: opts.exclude }) });
+      },
+      async restore(data, opts = {}) {
+        const bytes = await bytesOf(data);
+        const r = await d.snapshots.restore(bytes, { force: !!opts?.force });
+        return {
+          savedAt: r.savedAt,
+          windows: r.opened.filter((w) => !!wm.getWindow(w.state.id)).sort((a, b) => b.state.zIndex - a.state.zIndex).map(info),
+          waiting: [...new Set(r.waiting.map((w) => w.appId))],
+        };
       },
     },
 

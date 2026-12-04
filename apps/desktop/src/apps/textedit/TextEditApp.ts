@@ -25,6 +25,17 @@ class TextEditInstance implements AppInstance {
     if (path && ctx.box.vfs.exists(path) && ctx.box.vfs.stat(path).type === 'directory') this.path = null;
   }
 
+  /** The session keeps the file (Save As may have changed it), not unsaved text. */
+  saveState(): unknown {
+    return { path: this.path };
+  }
+
+  restoreState(state: unknown): void {
+    const p = (state as { path?: unknown } | undefined)?.path;
+    if (typeof p === 'string' && !(this.ctx.box.vfs.exists(p) && this.ctx.box.vfs.stat(p).type === 'directory')) this.path = p;
+    else if (p === null) this.path = null;
+  }
+
   mount(container: HTMLElement, win: DesktopWindow): void {
     this.win = win;
     this.area = h('textarea', { class: 'lf-textedit-area', spellcheck: 'false', 'aria-label': 'Document' }) as HTMLTextAreaElement;

@@ -1,6 +1,7 @@
 // System Settings: appearance, wallpaper, Desktop & Dock, login items (apps that open at startup),
 // keyboard shortcuts, and about this box.
-// Changes apply immediately and are remembered in this browser.
+// Changes apply immediately and are kept in the box (~/Library/Preferences/lifo.desktop.json), so a
+// snapshot of the box carries them.
 
 import type { AppContext, AppInstance } from '../../types';
 import type { DesktopWindow } from '../../core/Window';
@@ -37,6 +38,16 @@ class SettingsInstance implements AppInstance {
     container.append(h('div', { class: 'lf-settings' }, this.sidebar, h('div', { class: 'lf-settings-right' }, h('div', { class: 'lf-toolbar', 'data-drag': '' }, h('div', { class: 'lf-toolbar-title' }, '')), this.main)));
     this.off = this.ctx.settings.onChange(() => this.render());
     this.render();
+  }
+
+  /** The session keeps the pane it shows. */
+  saveState(): unknown {
+    return { pane: this.pane };
+  }
+
+  restoreState(state: unknown): void {
+    const pane = (state as { pane?: unknown } | undefined)?.pane;
+    if (typeof pane === 'string' && PANES.some((p) => p.id === pane)) this.pane = pane as Pane;
   }
 
   /** Launched again while open, with a pane (e.g. "Change Wallpaper…"). */
@@ -137,7 +148,14 @@ class SettingsInstance implements AppInstance {
         return h(
           'div',
           {},
-          h('p', { class: 'lf-muted' }, 'These apps open when Lifo Desktop starts.'),
+          this.group(
+            this.row(
+              'Reopen windows',
+              this.toggle(s.get('reopenWindows'), (v) => s.set('reopenWindows', v)),
+              'When the desktop starts, the windows you left open come back, as they were',
+            ),
+          ),
+          h('p', { class: 'lf-muted' }, s.get('reopenWindows') ? 'These apps open the first time Lifo Desktop starts. After that the windows you left open come back instead, plus the apps you switched on here.' : 'These apps open when Lifo Desktop starts.'),
           this.group(
             ...apps.map((a) =>
               this.row(

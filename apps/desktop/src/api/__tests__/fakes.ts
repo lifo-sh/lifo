@@ -25,7 +25,7 @@ export const FAKE_TEMPLATES: TemplateModules = {
   }),
 };
 
-type FakeWindow = WindowLike & { refuseClose?: boolean };
+type FakeWindow = WindowLike & { refuseClose?: boolean; preZoom?: Rect; normalBounds(): Rect };
 
 export class FakeWM implements WindowSystem {
   wins: FakeWindow[] = [];
@@ -36,15 +36,34 @@ export class FakeWM implements WindowSystem {
 
   constructor(private bus: EventBus) {}
 
-  open(appId: string, title = appId): FakeWindow {
-    const state: WindowState = { id: `w${++this.seq}`, appId, title, x: 100, y: 100, width: 600, height: 400, minimized: false, maximized: false, zIndex: ++this.z };
-    const w: FakeWindow = { state, appInstance: null };
+  open(appId: string, title = appId, extra: Partial<WindowState> & { instance?: AppInstance } = {}): FakeWindow {
+    const { instance, ...rest } = extra;
+    const state: WindowState = { id: `w${++this.seq}`, appId, title, x: 100, y: 100, width: 600, height: 400, minimized: false, maximized: false, zIndex: ++this.z, ...rest };
+    const w: FakeWindow = {
+      state,
+      appInstance: instance ?? null,
+      normalBounds: () => (w.state.maximized && w.preZoom ? { ...w.preZoom } : { x: w.state.x, y: w.state.y, width: w.state.width, height: w.state.height }),
+    };
     this.wins.push(w);
     this.bus.emit('window:open', { windowId: state.id, appId });
     this.focusWindow(state.id);
     return w;
   }
 
+  /** As WindowManager.openSaved: a window at its saved bounds, maximized or minimized as saved. */
+  openSaved(def: AppDefinition, instance: AppInstance, saved: { x: number; y: number; width: number; height: number; arg?: string; title?: string; maximized?: boolean; minimized?: boolean; restoreBounds?: Rect }) {
+    const normal = saved.maximized && saved.restoreBounds ? saved.restoreBounds : saved;
+    const w = this.open(def.id, saved.title || def.name, { x: normal.x, y: normal.y, width: normal.width, height: normal.height, ...(saved.arg !== undefined && { arg: saved.arg }), instance });
+    if (saved.maximized) this.maximizeWindow(w.state.id);
+    if (saved.minimized) {
+      w.state.minimized = true;
+      if (this.focusedId === w.state.id) this.focusedId = null;
+    }
+    return w;
+  }
+  blurAll() {
+    this.focusedId = null;
+  }
   getAllWindows() {
     return [...this.wins];
   }
@@ -81,7 +100,9 @@ export class FakeWM implements WindowSystem {
   }
   maximizeWindow(id: string) {
     const w = this.getWindow(id);
-    if (w) Object.assign(w.state, this.area(), { maximized: true });
+    if (!w) return;
+    if (!w.state.maximized) w.preZoom = w.normalBounds();
+    Object.assign(w.state, this.area(), { maximized: true });
   }
   restoreWindow(id: string) {
     const w = this.getWindow(id);
@@ -91,7 +112,10 @@ export class FakeWM implements WindowSystem {
   }
   setWindowBounds(id: string, r: Partial<Rect>) {
     const w = this.getWindow(id);
-    if (w) Object.assign(w.state, r, { maximized: false });
+    if (!w) return;
+    if (w.state.maximized && w.preZoom) Object.assign(w.state, w.preZoom);
+    Object.assign(w.state, r, { maximized: false });
+    w.preZoom = undefined;
   }
   snapWindow(id: string, pos: SnapPosition) {
     this.snaps.push([id, pos]);
@@ -138,6 +162,8 @@ export function fakeDesktop() {
   const wm = new FakeWM(bus);
   const files = new Set(['/home/user', '/home/user/notes.md', '/home/user/Projects', '/home/user/page.html', '/home/user/icon.svg']);
   const contents: Record<string, string> = { '/home/user/page.html': '<h1>hi</h1>', '/home/user/icon.svg': '<svg id="mine"/>' };
+  /** Binary files the command wrote or reads (snapshots). */
+  const bytes = new Map<string, Uint8Array>();
   const launches: [string, string | undefined][] = [];
   const opened: string[] = [];
   const notes: NotifyOptions[] = [];
@@ -152,6 +178,7 @@ export function fakeDesktop() {
   const ports: number[] = [];
   const typed: [string, string, Record<string, string> | undefined][] = [];
   const placed: [string, Rect][] = [];
+  const snapshotCalls: unknown[][] = [];
 
   const launch = (appId: string, arg?: string) => {
     launches.push([appId, arg]);
@@ -243,6 +270,20 @@ export function fakeDesktop() {
       set: (id, on) => void (loginItems[id] = on),
     },
     examples,
+    // Stands in for src/core/snapshot.ts (tested on its own, in core/__tests__/snapshot.test.ts).
+    snapshots: {
+      save: async (opts) => {
+        snapshotCalls.push(['save', opts]);
+        return new Uint8Array([0x1f, 0x8b, ...new Array(30).fill(0)]);
+      },
+      restore: async (data, opts) => {
+        snapshotCalls.push(['restore', data.length, opts]);
+        if (data[0] !== 0x1f) throw new DesktopError('invalid', 'that is not a snapshot');
+        for (const w of wm.getAllWindows()) await wm.closeWindow(w.state.id, true);
+        const opened = [wm.open('finder', 'Finder'), wm.open('terminal', 'Terminal')];
+        return { savedAt: '2026-11-30T10:00:00.000Z', opened, waiting: [{ appId: 'clock' }] };
+      },
+    },
   });
 
   return {
@@ -252,6 +293,7 @@ export function fakeDesktop() {
     wm,
     files,
     contents,
+    bytes,
     launches,
     opened,
     notes,
@@ -263,6 +305,7 @@ export function fakeDesktop() {
     ports,
     typed,
     placed,
+    snapshotCalls,
     setWebApp: (id: string) => (webApp = id),
   };
 }
@@ -283,6 +326,18 @@ export function commandContext(fake: Fake, args: string[], signal = new AbortCon
         if (!(p in fake.contents)) throw new Error(`ENOENT: ${p}`);
         return fake.contents[p];
       },
+      readFile: (p: string) => {
+        if (fake.bytes.has(p)) return fake.bytes.get(p)!;
+        if (!(p in fake.contents)) throw new Error(`ENOENT: ${p}`);
+        return new TextEncoder().encode(fake.contents[p]);
+      },
+      writeFile: (p: string, data: string | Uint8Array) => {
+        fake.files.add(p);
+        if (typeof data === 'string') fake.contents[p] = data;
+        else fake.bytes.set(p, data);
+      },
+      mkdir: (p: string) => void fake.files.add(p),
+      stat: (p: string) => ({ type: fake.bytes.has(p) || p in fake.contents || /\.[a-z]+$/.test(p) ? 'file' : 'directory' }),
     },
     stdout: { write: (s: string) => void out.push(s) },
     stderr: { write: (s: string) => void err.push(s) },

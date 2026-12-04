@@ -48,8 +48,27 @@ class CodeInstance implements AppInstance {
   private offTheme: (() => void) | null = null;
   private els!: { tree: HTMLElement; rootName: HTMLElement; tabs: HTMLElement; host: HTMLElement; empty: HTMLElement; status: HTMLElement };
 
+  /** Reopened from a session: the project folder and the file that was in front. */
+  private restored: { root: string | null; active: string | null } | null = null;
+
   constructor(private ctx: AppContext, arg?: string) {
     if (arg) this.pending.push(arg);
+  }
+
+  /** The session keeps the project folder, the open files (their paths: edits not saved are not kept) and the one in front. */
+  saveState(): unknown {
+    const files = [...this.tabs.map((t) => t.path), ...this.pending.filter((p) => !this.isDir(p))];
+    return { root: this.root, files: [...new Set(files)], ...(this.active && { active: this.active.path }) };
+  }
+
+  restoreState(state: unknown): void {
+    const s = (state ?? {}) as { root?: unknown; files?: unknown; active?: unknown };
+    const vfs = this.ctx.box.vfs;
+    const files = Array.isArray(s.files) ? s.files.filter((p): p is string => typeof p === 'string' && vfs.exists(p) && !this.isDir(p)) : [];
+    if (!files.length && typeof s.root !== 'string') return;
+    this.pending = files;
+    const root = typeof s.root === 'string' && this.isDir(s.root) ? s.root : null;
+    this.restored = { root, active: typeof s.active === 'string' && files.includes(s.active) ? s.active : null };
   }
 
   mount(container: HTMLElement, win: DesktopWindow): void {
@@ -97,7 +116,7 @@ class CodeInstance implements AppInstance {
     });
 
     const first = this.pending[0];
-    this.setRoot(first && this.ctx.box.vfs.exists(first) ? (this.isDir(first) ? first : projectRoot(first, (p) => this.ctx.box.vfs.exists(p))) : HOME);
+    this.setRoot(this.restored?.root ?? (first && this.ctx.box.vfs.exists(first) ? (this.isDir(first) ? first : projectRoot(first, (p) => this.ctx.box.vfs.exists(p))) : HOME));
     this.renderEmpty('Loading the editor…');
     void loadMonaco().then(
       (monaco) => this.ready(monaco),
@@ -135,9 +154,17 @@ class CodeInstance implements AppInstance {
     this.editor.onDidChangeModelContent(() => this.refreshDirty());
     this.editor.onDidChangeCursorPosition(() => this.renderStatus());
     this.offTheme = this.ctx.settings.onChange(() => monaco.editor.setTheme(monacoTheme(this.ctx.settings.theme())));
+    // Files handed over before the editor loaded: tabs first, then one switch of the editor to the
+    // one in front (switching models several times in a row leaves Monaco "Canceled" errors).
     const queued = this.pending.splice(0);
-    for (const p of queued) this.openPath(p);
-    if (!this.tabs.length) this.renderEmpty();
+    for (const p of queued) this.openPath(p, false);
+    const want = this.restored?.active ?? queued.filter((p) => !this.isDir(p)).at(-1);
+    const front = this.tabs.find((t) => t.path === want) ?? this.tabs.at(-1);
+    this.restored = null;
+    if (front) {
+      this.activate(front);
+      this.reveal(front.path);
+    } else this.renderEmpty();
   }
 
   // ─── The tree ───
@@ -271,8 +298,8 @@ class CodeInstance implements AppInstance {
 
   // ─── Tabs and the editor ───
 
-  /** Open a file in a tab (or a folder as the project). */
-  openPath(path: string): void {
+  /** Open a file in a tab (or a folder as the project); `show` brings the tab to the front. */
+  openPath(path: string, show = true): void {
     const vfs = this.ctx.box.vfs;
     if (!vfs.exists(path)) return;
     if (this.isDir(path)) return this.setRoot(path);
@@ -304,6 +331,7 @@ class CodeInstance implements AppInstance {
       this.els.tabs.append(el);
       tab = t;
     }
+    if (!show) return;
     this.activate(tab);
     this.reveal(path);
   }

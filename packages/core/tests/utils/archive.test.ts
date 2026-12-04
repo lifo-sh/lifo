@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { crc32, createTar, parseTar, createZip, parseZip } from '../../src/utils/archive.js';
+import { crc32, createTar, parseTar, createZip, parseZip, compressGzip, decompressGzip } from '../../src/utils/archive.js';
 import { encode } from '../../src/utils/encoding.js';
 
 describe('crc32', () => {
@@ -126,5 +126,25 @@ describe('zip', () => {
 
   it('throws on invalid zip', () => {
     expect(() => parseZip(new Uint8Array(10))).toThrow('Invalid ZIP');
+  });
+});
+
+describe('gzip', () => {
+  it('round-trips bytes', async () => {
+    const data = encode('hello '.repeat(100));
+    expect(await decompressGzip(await compressGzip(data))).toEqual(data);
+  });
+
+  it('rejects data that is not gzip once, with nothing left unhandled', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: unknown) => unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await expect(decompressGzip(new Uint8Array([0x1f, 0x8b, 8, 0, ...new Array(40).fill(7)]))).rejects.toThrow();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });

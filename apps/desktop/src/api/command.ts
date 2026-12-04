@@ -56,6 +56,16 @@ Desktop
   events [--json] [kind...]        print desktop events as they happen until Ctrl+C;
                                    kinds filter by name or prefix (window, app:launch)
 
+Snapshots
+  snapshot save [file] [--full]    save the box with the desktop in it (files, settings,
+                                   apps, open windows) as a .tar.gz in the box; the file
+                                   defaults to lifo-desktop-<time>.tar.gz here. node_modules
+                                   and .cache are left out unless --full
+  snapshot restore <file> [--force]
+                                   bring the desktop back to a snapshot: windows close
+                                   (--force skips "unsaved changes?"), its files are
+                                   written into the box, its settings and windows return
+
 <win> is a window id from \`desktop windows\` (w3, or just 3), "focused", or an app id
 (its frontmost window). --json prints JSON (events: one object per line).
 
@@ -68,10 +78,11 @@ Examples
   desktop notify --title Build "finished in 12s"
   desktop examples open vite-react --wait
   desktop install lifo-app-clock && desktop open clock
+  desktop snapshot save ~/Downloads/before.tar.gz
 `;
 
 const VALUE_FLAGS = new Set(['app', 'title', 'timeout', 'url', 'name', 'icon', 'size', 'html-file']);
-const BOOL_FLAGS = new Set(['json', 'all', 'force', 'pin', 'singleton', 'help', 'fresh', 'wait']);
+const BOOL_FLAGS = new Set(['json', 'all', 'force', 'pin', 'singleton', 'help', 'fresh', 'wait', 'full']);
 
 export class UsageError extends Error {}
 
@@ -433,6 +444,10 @@ export function createDesktopCommand(getApi: () => DesktopAPI): Command {
           return 0;
         }
 
+        case 'snapshot':
+        case 'snapshots':
+          return await snapshotCommand(ctx, api, rest, flags, json, out);
+
         default:
           throw new UsageError(`unknown command "${sub}" (see: desktop --help)`);
       }
@@ -449,6 +464,52 @@ export function createDesktopCommand(getApi: () => DesktopAPI): Command {
       return 1;
     }
   };
+}
+
+/** A snapshot's default file name: lifo-desktop-202611301405.tar.gz (local time, to the minute). */
+export function snapshotFileName(d = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `lifo-desktop-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}.tar.gz`;
+}
+
+export function formatSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function snapshotCommand(ctx: CommandContext, api: DesktopAPI, rest: string[], flags: Map<string, string | true>, json: boolean, out: (s: string) => void): Promise<number> {
+  const [action, file] = rest;
+  const home = ctx.env.HOME || '/home/user';
+  const tilde = (p: string) => (p === home ? '~' : p.startsWith(home + '/') ? '~' + p.slice(home.length) : p);
+  if (action === 'save') {
+    let path = absolute(ctx, file ?? snapshotFileName());
+    if (ctx.vfs.exists(path) && ctx.vfs.stat(path).type === 'directory') path = `${path.replace(/\/$/, '')}/${snapshotFileName()}`;
+    const bytes = await api.snapshot.save({ full: flags.has('full') });
+    const dir = path.slice(0, path.lastIndexOf('/')) || '/';
+    if (!ctx.vfs.exists(dir)) ctx.vfs.mkdir(dir, { recursive: true });
+    ctx.vfs.writeFile(path, bytes);
+    const windows = api.windows.list().filter((w) => w.appId !== 'panel').length;
+    out(json ? JSON.stringify({ path, bytes: bytes.length, windows, full: flags.has('full') }) : `saved ${tilde(path)} (${formatSize(bytes.length)}, ${windows} window${windows === 1 ? '' : 's'}${flags.has('full') ? ', with node_modules and caches' : ''})`);
+    return 0;
+  }
+  if (action === 'restore') {
+    if (!file) throw new UsageError('usage: desktop snapshot restore <file> [--force]');
+    const path = absolute(ctx, file);
+    if (!ctx.vfs.exists(path)) throw new DesktopError('not_found', `no such file: ${path}`);
+    const bytes = ctx.vfs.readFile(path);
+    // The windows close, likely this Terminal's too: what's printed after may have nowhere to go.
+    const r = await api.snapshot.restore(bytes, { force: flags.has('force') });
+    try {
+      const when = r.savedAt ? ` (saved ${r.savedAt.replace('T', ' ').slice(0, 16)} UTC)` : '';
+      const waiting = r.waiting.length ? `; waiting for ${r.waiting.join(', ')}` : '';
+      out(json ? JSON.stringify(r, null, 2) : `restored ${tilde(path)}${when}: ${r.windows.length} window${r.windows.length === 1 ? '' : 's'}${waiting}`);
+    } catch {
+      /* the Terminal it ran in closed */
+    }
+    return 0;
+  }
+  throw new UsageError('usage: desktop snapshot save [file] [--full] | desktop snapshot restore <file> [--force]');
 }
 
 function absolute(ctx: CommandContext, p: string): string {

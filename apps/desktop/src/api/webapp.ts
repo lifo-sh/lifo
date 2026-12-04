@@ -17,6 +17,8 @@ const URL_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-popups al
 class ContentInstance implements AppInstance {
   private cleanup: (() => void) | null = null;
   private frame: HTMLIFrameElement | null = null;
+  private restored: { state: unknown } | null = null;
+  private stateFn: (() => unknown) | null = null;
 
   constructor(
     readonly appId: string,
@@ -33,8 +35,13 @@ class ContentInstance implements AppInstance {
     const handle: AppWindow = {
       id,
       arg: this.arg,
+      restored: !!this.restored,
+      restoredState: this.restored?.state,
       setTitle: (t) => this.ctx.windowManager.setTitle(id, String(t)),
       close: () => void this.ctx.windowManager.closeWindow(id),
+      onSaveState: (fn) => {
+        this.stateFn = typeof fn === 'function' ? fn : null;
+      },
     };
     const fail = (e: unknown) => {
       console.error(`[desktop] ${this.appId}:`, e);
@@ -80,7 +87,18 @@ class ContentInstance implements AppInstance {
     }
   }
 
+  /** What the app's onSaveState() function returns. */
+  saveState(): unknown {
+    return this.stateFn?.();
+  }
+
+  /** Reopened from a saved session: mount() hands this to the app as win.restoredState. */
+  restoreState(state: unknown): void {
+    this.restored = { state };
+  }
+
   unmount(): void {
+    this.stateFn = null;
     try {
       this.cleanup?.();
     } catch (e) {

@@ -48,12 +48,15 @@ export class AppRegistry {
       const existing = ctx.windowManager.getWindowsByApp(appId)[0];
       if (existing) {
         ctx.windowManager.focusWindow(existing.state.id);
-        if (arg !== undefined) existing.appInstance?.openArg?.(arg);
+        if (arg !== undefined) {
+          existing.state.arg = arg;
+          existing.appInstance?.openArg?.(arg);
+        }
         return existing;
       }
     }
     ctx.eventBus.emit('app:launch', arg === undefined ? { appId } : { appId, arg });
     const instance = def.createInstance(ctx, arg);
-    return ctx.windowManager.createWindow(def, instance);
+    return ctx.windowManager.createWindow(def, instance, arg === undefined ? undefined : { arg });
   }
 }

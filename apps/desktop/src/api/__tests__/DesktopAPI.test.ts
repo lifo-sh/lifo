@@ -241,4 +241,23 @@ describe('DesktopAPI notify, dock, menu, events', () => {
     expect(() => f.api.apps.setLaunchAtStartup('nope', true)).toThrow(DesktopError);
     expect(() => f.api.apps.setLaunchAtStartup('finder', 'yes' as unknown as boolean)).toThrow('true or false');
   });
+  it('saves and restores snapshots through the desktop, taking bytes, an ArrayBuffer or a Blob', async () => {
+    const bytes = await f.api.snapshot.save();
+    expect(bytes[0]).toBe(0x1f);
+    expect(f.snapshotCalls.at(-1)).toEqual(['save', { full: false }]);
+    await f.api.snapshot.save({ full: true, exclude: ['.git'] });
+    expect(f.snapshotCalls.at(-1)).toEqual(['save', { full: true, exclude: ['.git'] }]);
+    await expect(f.api.snapshot.save({ exclude: 'node_modules' as unknown as string[] })).rejects.toMatchObject({ code: 'invalid' });
+
+    f.wm.open('textedit', 'notes.md');
+    for (const data of [bytes, bytes.buffer as ArrayBuffer, new Blob([bytes as BlobPart])]) {
+      const r = await f.api.snapshot.restore(data);
+      expect(r.savedAt).toBe('2026-11-30T10:00:00.000Z');
+      expect(r.windows.map((w) => w.appId)).toEqual(['terminal', 'finder']); // frontmost first
+      expect(r.waiting).toEqual(['clock']);
+      expect(f.api.windows.list().map((w) => w.appId)).toEqual(['terminal', 'finder']);
+    }
+    expect(f.snapshotCalls.at(-1)).toEqual(['restore', 32, { force: false }]);
+    await expect(f.api.snapshot.restore('nope' as unknown as Uint8Array)).rejects.toMatchObject({ code: 'invalid' });
+  });
 });

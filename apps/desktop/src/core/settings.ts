@@ -1,5 +1,13 @@
-// Desktop settings and remembered layout, kept in localStorage. Every read and write is guarded:
-// private windows and blocked storage just fall back to the defaults.
+// Desktop settings and remembered layout, kept like a Mac's preferences: in a file in the box,
+// ~/Library/Preferences/lifo.desktop.json, so a snapshot of the box carries them. localStorage
+// keeps a copy, only as a cache (see boxfile.ts): the splash screen needs the appearance before
+// the box has loaded, and a change made just before a reload can beat the box's save to
+// IndexedDB. Values older desktops kept in localStorage move into the file once, on the first
+// start with a box that has no preferences file. Storage that's unavailable (private windows,
+// blocked site data) only loses the cache.
+
+import { BoxJsonFile, guarded, pageStorage, type JsonFs, type KeyValueStorage } from './boxfile';
+import { HOME } from './box';
 
 export type Appearance = 'dark' | 'light' | 'auto';
 
@@ -12,6 +20,18 @@ export interface SettingsData {
   showDesktopIcons: boolean;
   /** Login items the person changed: app id -> open at startup. Apps not here use their own default. */
   openAtLogin: Record<string, boolean>;
+  /** Reopen the windows that were open when the desktop last ran (as macOS does), instead of the login items. */
+  reopenWindows: boolean;
+}
+
+export type Bounds = { x: number; y: number; width: number; height: number };
+
+/** What the preferences file holds. */
+export interface PreferencesFile extends SettingsData {
+  /** Each app's last window size and position, for its next new window. */
+  windowBounds: Record<string, Bounds>;
+  /** Apps' own preferences: app id -> key -> JSON value (Finder's view, say). */
+  apps: Record<string, Record<string, unknown>>;
 }
 
 const DEFAULTS: SettingsData = {
@@ -22,38 +42,102 @@ const DEFAULTS: SettingsData = {
   magnifiedSize: 84,
   showDesktopIcons: true,
   openAtLogin: {},
+  reopenWindows: true,
 };
 
-const KEY = 'lifo-desktop:settings';
-const BOUNDS_KEY = 'lifo-desktop:bounds';
+export const PREFERENCES_PATH = `${HOME}/Library/Preferences/lifo.desktop.json`;
+const CACHE_KEY = 'lifo-desktop:preferences';
+/** Where desktops before the preferences file kept these (read once, to move them into it). */
+export const LEGACY_KEYS = { settings: 'lifo-desktop:settings', bounds: 'lifo-desktop:bounds', finderView: 'lifo-desktop:finder-view' };
 
-function read<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
-  } catch {
-    return fallback;
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** A preferences file as read (any version, hand-edited): known keys of the right type, the rest defaults. */
+export function normalizePreferences(raw: unknown): PreferencesFile {
+  const r = isObj(raw) ? raw : {};
+  const out: PreferencesFile = { ...DEFAULTS, openAtLogin: {}, windowBounds: {}, apps: {} };
+  for (const k of Object.keys(DEFAULTS) as (keyof SettingsData)[]) {
+    if (k in r && typeof r[k] === typeof DEFAULTS[k] && (k !== 'openAtLogin' || isObj(r[k]))) (out as unknown as Record<string, unknown>)[k] = r[k];
   }
+  if (!['dark', 'light', 'auto'].includes(out.appearance)) out.appearance = DEFAULTS.appearance;
+  if (isObj(r.windowBounds)) {
+    for (const [id, b] of Object.entries(r.windowBounds)) {
+      if (isObj(b) && ['x', 'y', 'width', 'height'].every((k) => typeof b[k] === 'number' && Number.isFinite(b[k]))) out.windowBounds[id] = b as unknown as Bounds;
+    }
+  }
+  if (isObj(r.apps)) for (const [id, prefs] of Object.entries(r.apps)) if (isObj(prefs)) out.apps[id] = { ...prefs };
+  return out;
 }
 
-function write(key: string, value: unknown): void {
+/** What an older desktop left in localStorage, as a preferences file; null when it left nothing. */
+function legacyPreferences(storage: KeyValueStorage): PreferencesFile | null {
+  const parse = (key: string): unknown => {
+    try {
+      const raw = storage.getItem(key);
+      return raw ? JSON.parse(raw) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const settings = parse(LEGACY_KEYS.settings);
+  const bounds = parse(LEGACY_KEYS.bounds);
+  let view: string | null = null;
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    view = storage.getItem(LEGACY_KEYS.finderView);
   } catch {
-    /* storage unavailable: the change lasts for this visit */
+    view = null;
   }
+  if (settings === undefined && bounds === undefined && !view) return null;
+  return normalizePreferences({ ...(isObj(settings) ? settings : {}), windowBounds: bounds, apps: view ? { finder: { view } } : {} });
 }
-
-export type Bounds = { x: number; y: number; width: number; height: number };
 
 export class Settings {
-  private data: SettingsData = read(KEY, DEFAULTS);
-  private bounds: Record<string, Bounds> = read(BOUNDS_KEY, {});
+  private data: PreferencesFile;
+  private file: BoxJsonFile<PreferencesFile>;
   private listeners = new Set<() => void>();
   private media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
+  private storage: KeyValueStorage;
 
-  constructor() {
+  constructor(opts: { storage?: KeyValueStorage; path?: string } = {}) {
+    this.storage = guarded(opts.storage ?? pageStorage());
+    this.file = new BoxJsonFile<PreferencesFile>(opts.path ?? PREFERENCES_PATH, CACHE_KEY, this.storage);
+    // Before the box loads: the cache, else what an older desktop kept, else the defaults.
+    this.data = normalizePreferences(this.file.cached() ?? legacyPreferences(this.storage) ?? {});
     this.media?.addEventListener('change', () => this.data.appearance === 'auto' && this.notify());
+  }
+
+  /** Where the preferences live in the box. */
+  get path(): string {
+    return this.file.path;
+  }
+
+  /**
+   * The box has loaded: read the preferences file (or, the first time, write it from what an
+   * older desktop kept in localStorage, then forget that). Listeners hear about any change.
+   */
+  attach(fs: JsonFs): void {
+    const before = JSON.stringify(this.data);
+    const loaded = this.file.attach(fs);
+    if (loaded) this.data = normalizePreferences(loaded);
+    else {
+      this.data = normalizePreferences(legacyPreferences(this.storage) ?? {});
+      this.file.write(this.data);
+    }
+    for (const key of Object.values(LEGACY_KEYS)) this.storage.removeItem(key);
+    if (JSON.stringify(this.data) !== before) this.notify();
+  }
+
+  /** Read the preferences file again (a snapshot was restored into the box). */
+  reload(): void {
+    const loaded = this.file.reload();
+    if (!loaded) return;
+    this.data = normalizePreferences(loaded);
+    this.notify();
+  }
+
+  /** Everything in the preferences file, as it is now. */
+  snapshot(): PreferencesFile {
+    return JSON.parse(JSON.stringify(this.data)) as PreferencesFile;
   }
 
   get<K extends keyof SettingsData>(key: K): SettingsData[K] {
@@ -62,7 +146,7 @@ export class Settings {
 
   set<K extends keyof SettingsData>(key: K, value: SettingsData[K]): void {
     this.data = { ...this.data, [key]: value };
-    write(KEY, this.data);
+    this.file.write(this.data);
     this.notify();
   }
 
@@ -73,6 +157,21 @@ export class Settings {
 
   setOpensAtLogin(appId: string, on: boolean): void {
     this.set('openAtLogin', { ...(this.data.openAtLogin ?? {}), [appId]: on });
+  }
+
+  /** An app's own preference (Finder's view, say), or `fallback`. */
+  appPref<T>(appId: string, key: string, fallback: T): T {
+    const v = this.data.apps[appId]?.[key];
+    return v === undefined ? fallback : (v as T);
+  }
+
+  /** Keep an app's preference (any JSON value; undefined removes it). */
+  setAppPref(appId: string, key: string, value: unknown): void {
+    const prefs = { ...(this.data.apps[appId] ?? {}) };
+    if (value === undefined) delete prefs[key];
+    else prefs[key] = JSON.parse(JSON.stringify(value));
+    this.data = { ...this.data, apps: { ...this.data.apps, [appId]: prefs } };
+    this.file.write(this.data);
   }
 
   /** The appearance in effect ('auto' resolved against the system). */
@@ -88,17 +187,19 @@ export class Settings {
   }
 
   boundsFor(appId: string): Bounds | undefined {
-    return this.bounds[appId];
+    return this.data.windowBounds[appId];
   }
 
   rememberBounds(appId: string, b: Bounds): void {
-    this.bounds[appId] = b;
-    write(BOUNDS_KEY, this.bounds);
+    const cur = this.data.windowBounds[appId];
+    if (cur && cur.x === b.x && cur.y === b.y && cur.width === b.width && cur.height === b.height) return;
+    this.data = { ...this.data, windowBounds: { ...this.data.windowBounds, [appId]: { x: b.x, y: b.y, width: b.width, height: b.height } } };
+    this.file.write(this.data);
   }
 
   resetLayout(): void {
-    this.bounds = {};
-    write(BOUNDS_KEY, {});
+    this.data = { ...this.data, windowBounds: {} };
+    this.file.write(this.data);
   }
 
   private notify(): void {
