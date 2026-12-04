@@ -1,6 +1,6 @@
 {
   "name": "lifo-pkg-agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "An in-browser AI agent (WebLLM on WebGPU) and a text web browser for Lifo",
   "license": "MIT",
   "author": "Sanket Sahu",
