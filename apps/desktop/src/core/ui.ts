@@ -146,9 +146,18 @@ export function promptDialog(title: string, message: string, value = '', okLabel
       m.close();
       resolve(v);
     };
-    const form = h(
-      'form',
-      { class: 'lf-dialog', onsubmit: (e: Event) => (e.preventDefault(), done(input.value.trim() || null)) },
+    const submit = () => done(input.value.trim() || null);
+    // Not a <form>: a page that frames the desktop in a sandboxed iframe without allow-forms
+    // (lifo.sh's /desktop did) blocks form submission outright, so Create and Enter did nothing.
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        submit();
+      }
+    });
+    const dialog = h(
+      'div',
+      { class: 'lf-dialog' },
       h('div', { class: 'lf-dialog-title' }, title),
       message ? h('div', { class: 'lf-dialog-text' }, message) : null,
       input,
@@ -156,10 +165,10 @@ export function promptDialog(title: string, message: string, value = '', okLabel
         'div',
         { class: 'lf-dialog-buttons' },
         h('button', { type: 'button', class: 'lf-btn', onclick: () => done(null) }, 'Cancel'),
-        h('button', { type: 'submit', class: 'lf-btn primary' }, okLabel),
+        h('button', { type: 'button', class: 'lf-btn primary', onclick: submit }, okLabel),
       ),
     );
-    const m = modal(form, () => done(null));
+    const m = modal(dialog, () => done(null));
     setTimeout(() => {
       input.focus();
       const dot = value.lastIndexOf('.');
