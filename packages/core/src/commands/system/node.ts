@@ -267,14 +267,41 @@ function cjsDecl(name: string): string {
 // avoids scanning backward across comments — a regex on its own line after a
 // `// comment` used to see the comment's last char and get misread as division,
 // desyncing the whole masker (prettier's `.replace(\n // …\n /re/)`).
-function isRegexStart(prevChar: string, prevIdx: number, src: string): 'strong' | 'weak' | false {
+// `parens` says what the last ')' closed: after the condition of if/while/for/with a '/'
+// starts a regex (`if(a)/re/.test(b)`); after any other ')' (a call, a grouping) it is
+// division, which the grammar settles. Claude Code's cli.js has `new Date().getTime()/1000`
+// followed, a kilobyte later on the same line, by a "https://" string: scanned as a regex, the
+// candidate compiled, and the masker lost sync from there.
+function isRegexStart(prevChar: string, prevIdx: number, src: string, parens?: ParenTracker): 'strong' | 'weak' | false {
 	if ('\0=([{,;!&|^~?:+-*%<>/'.includes(prevChar) ||
 		(prevIdx >= 0 && /[A-Za-z_$]/.test(prevChar) &&
 			/\b(?:return|typeof|void|delete|throw|new|case|of|in|yield|await)$/.test(src.slice(Math.max(0, prevIdx - 11), prevIdx + 1)))) {
 		return 'strong';
 	}
+	if (prevChar === ')' && parens && parens.lastClose !== null) return parens.lastClose ? 'strong' : false;
 	if (')]}'.includes(prevChar)) return 'weak';
 	return false;
+}
+
+/**
+ * Tracks parentheses over code characters (the scanners consume strings, regexes and comments
+ * before they get here) to tell whether the last ')' closed a control statement's condition.
+ */
+class ParenTracker {
+	private open: boolean[] = [];
+	/** The last ')': true if it closed if/while/for/with's condition, false if anything else, null if unmatched. */
+	lastClose: boolean | null = null;
+
+	see(src: string, i: number): void {
+		const c = src[i];
+		if (c === '(') {
+			let j = i - 1;
+			while (j >= 0 && (src[j] === ' ' || src[j] === '\t' || src[j] === '\n' || src[j] === '\r')) j--;
+			this.open.push(/(?:^|[^\w$.])(?:if|while|for|with)$/.test(src.slice(Math.max(0, j - 5), j + 1)));
+		} else if (c === ')') {
+			this.lastClose = this.open.length > 0 ? this.open.pop()! : null;
+		}
+	}
 }
 
 /** Sanity check for a scanned regex candidate (leading slash..trailing slash+flags). */
@@ -356,6 +383,7 @@ function scanBracedExpr(src: string, i: number): number {
 	// transparent, and a string/regex literal is a value → 'x'.
 	let prevChar = '{';
 	let prevIdx = i - 1;
+	const parens = new ParenTracker();
 	while (i < src.length && depth > 0) {
 		const c = src[i];
 		if (c === '/' && i + 1 < src.length && src[i + 1] === '/') {
@@ -369,7 +397,7 @@ function scanBracedExpr(src: string, i: number): number {
 			continue;
 		}
 		if (c === '/') {
-			const kind = isRegexStart(prevChar, prevIdx, src);
+			const kind = isRegexStart(prevChar, prevIdx, src, parens);
 			if (kind) {
 				const end = scanRegexLiteral(src, i);
 				if (kind === 'strong' || isPlausibleRegex(src.slice(i, end))) {
@@ -391,6 +419,7 @@ function scanBracedExpr(src: string, i: number): number {
 		}
 		if (c === '{') depth++;
 		else if (c === '}') depth--;
+		parens.see(src, i);
 		if (c !== ' ' && c !== '\t' && c !== '\n' && c !== '\r') { prevChar = c; prevIdx = i; }
 		i++;
 	}
@@ -410,6 +439,7 @@ function maskStringLiterals(src: string): { masked: string; literals: string[] }
 	// transparent (don't update it); a string/regex literal is a value → 'x'.
 	let prevChar = '\0';
 	let prevIdx = -1;
+	const parens = new ParenTracker();
 
 	while (i < src.length) {
 		const ch = src[i];
@@ -438,7 +468,7 @@ function maskStringLiterals(src: string): { masked: string; literals: string[] }
 
 		// Regex literals — skip to avoid confusing backticks inside /regex/ with templates
 		if (ch === '/') {
-			const kind = isRegexStart(prevChar, prevIdx, src);
+			const kind = isRegexStart(prevChar, prevIdx, src, parens);
 			if (kind) {
 				const end = scanRegexLiteral(src, i);
 				if (kind === 'strong' || isPlausibleRegex(src.slice(i, end))) {
@@ -467,6 +497,7 @@ function maskStringLiterals(src: string): { masked: string; literals: string[] }
 		}
 
 		masked += ch;
+		parens.see(src, i);
 		if (ch !== ' ' && ch !== '\t' && ch !== '\n' && ch !== '\r') { prevChar = ch; prevIdx = i; }
 		i++;
 	}
@@ -635,6 +666,11 @@ function rewriteDynamicImports(source: string): string {
  */
 // The realm's setImmediate and clearImmediate before any program runs (node-compat set them up
 // on import): a run follows the global only once a program replaces it.
+// Whether this realm is a real Node process, decided once before any program runs. Checking
+// globalThis.process at run time saw the box process of another program still running (a dev
+// server, a mock API), took it for real Node and skipped installing this run's own process, so
+// code reading globalThis.process.env (the Anthropic SDK's ANTHROPIC_BASE_URL) got that program's env.
+const HOST_IS_NODE = typeof ((globalThis as Record<string, unknown>).process as { pid?: unknown } | undefined)?.pid === 'number';
 const REALM_SET_IMMEDIATE = (globalThis as Record<string, unknown>).setImmediate;
 const REALM_CLEAR_IMMEDIATE = (globalThis as Record<string, unknown>).clearImmediate;
 
@@ -1525,6 +1561,7 @@ function createNodeRun(
 		const ipcHoldsRun = () => !!ipc && ipc.connected &&
 			(runProcess.listenerCount('message') + runProcess.listenerCount('disconnect')) > 0;
 
+		nodeCtx.interactive = interactive;
 		const moduleMap = createModuleMap(nodeCtx);
 		moduleMap.process = () => runProcess;
 		const moduleCache = new Map<string, unknown>();
@@ -2358,7 +2395,7 @@ function createNodeRun(
 			// Many npm bundles access globalThis.process directly (not the wrapper param).
 			// Only override in browser-like envs; skip in real Node.js (test runner).
 			const ga = globalThis as Record<string, unknown>;
-			const isRealNode = typeof (ga.process as Record<string, unknown>)?.pid === 'number';
+			const isRealNode = HOST_IS_NODE;
 			const savedProcess = ga.process;
 			const savedBuffer = ga.Buffer;
 			const savedConsole = ga.console;
@@ -2454,14 +2491,19 @@ function createNodeRun(
 		// Many npm bundles access globalThis.process directly (not the wrapper param).
 		// Only override in browser-like envs; skip in real Node.js (test runner).
 		const ga = globalThis as Record<string, unknown>;
-		const isRealNode = typeof (ga.process as Record<string, unknown>)?.pid === 'number';
+		const isRealNode = HOST_IS_NODE;
 		const savedProcess = ga.process;
 		const savedBuffer = ga.Buffer;
 		const savedConsole = ga.console;
+		const savedFetch = ga.fetch;
 		if (!isRealNode) {
 			ga.process = process;
 			ga.Buffer = Buffer;
 			ga.console = nodeConsole;
+			// globalThis.fetch reaches this box's servers on localhost too (Claude Code hands its
+			// API client a fetch that calls globalThis.fetch); any other request goes to the
+			// realm's fetch unchanged, so the page's own requests behave as before.
+			if (typeof savedFetch === 'function') ga.fetch = makeLoopbackFetch(portRegistry, (savedFetch as typeof fetch).bind(globalThis));
 		}
 		// Inject Rollup/esbuild interop helpers so bundled npm packages can find them
 		const savedHelpers: Record<string, unknown> = {};
@@ -2496,7 +2538,20 @@ function createNodeRun(
 			return String(reason);
 		};
 
-		const onRejection = (reason: unknown) => {
+		const onRejection = (reason: unknown, promise?: unknown): boolean => {
+			if (!(reason instanceof ProcessExitError)) {
+				// As in Node, a program with its own 'unhandledRejection' listeners decides what a
+				// rejection means and the process carries on (Claude Code logs them and keeps going).
+				// Ending the run also handed globalThis.process back to whatever ran before, while
+				// the program's code went on reading it.
+				const handlers = (process as { listeners?: (event: string) => unknown[] }).listeners?.('unhandledRejection') ?? [];
+				if (handlers.length > 0) {
+					for (const handler of handlers) {
+						try { (handler as (r: unknown, p: unknown) => void)(reason, promise); } catch (e) { ctx.stderr.write(`[unhandledRejection handler] ${describeRejection(e)}\n`); }
+					}
+					return true;
+				}
+			}
 			pendingRejection = reason;
 			rejected = true;
 			if (reason instanceof ProcessExitError) {
@@ -2504,6 +2559,7 @@ function createNodeRun(
 			} else if (!isWasmThreadsUnavailable(reason)) {
 				ctx.stderr.write(`[unhandledRejection] ${describeRejection(reason)}\n`);
 			}
+			return false;
 		};
 		// On a Node host the run's rejections come from the host process, attributed to this run
 		// (host-rejections.ts); in a browser, from the realm's event.
@@ -2512,13 +2568,12 @@ function createNodeRun(
 		const runRejections: RunRejections = {
 			live: true,
 			onRejection: (reason) => {
-				onRejection(reason);
-				signalExit();
+				if (!onRejection(reason)) signalExit();
 			},
 		};
 		const rejectionHandler = (event: PromiseRejectionEvent) => {
 			event.preventDefault(); // prevent browser default logging
-			onRejection(event.reason);
+			onRejection(event.reason, event.promise);
 		};
 		if (!hostTracksRejections() && typeof globalThis.addEventListener === 'function') {
 			globalThis.addEventListener('unhandledrejection', rejectionHandler as EventListener);
@@ -2617,7 +2672,7 @@ function createNodeRun(
 					if (pending > 0) continue;
 					// A prompt waiting for an answer, a child process started with fork(), or (in
 					// that child) a parent it listens to: wait as long as they take.
-					if (nodeStdin.isPrompting() || forkedChildren > 0 || ipcHoldsRun()) {
+					if (nodeStdin.isPrompting() || nodeStdin.isReadingRaw() || forkedChildren > 0 || ipcHoldsRun()) {
 						lastWorkMs = elapsed;
 						hardDeadline = Date.now() + 600000;
 						continue;
@@ -2702,6 +2757,7 @@ function createNodeRun(
 				ga.process = savedProcess;
 				ga.Buffer = savedBuffer;
 				ga.console = savedConsole;
+				ga.fetch = savedFetch;
 			}
 			// Host threads of wasm addons (napi-wasi) don't outlive the run that started them.
 			napiWasi.dispose();

@@ -82,6 +82,8 @@ export function createDefaultRegistry(): CommandRegistry {
 
   // System
   registry.registerLazy('env', () => import('./system/env.js'));
+  registry.registerLazy('sh', async () => ({ default: (await import('./system/sh.js')).sh }));
+  registry.registerLazy('bash', async () => ({ default: (await import('./system/sh.js')).bash }));
   registry.registerLazy('uname', () => import('./system/uname.js'));
   registry.registerLazy('date', () => import('./system/date.js'));
   registry.registerLazy('sleep', () => import('./system/sleep.js'));

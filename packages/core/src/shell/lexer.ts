@@ -255,6 +255,12 @@ function tryOperator(input: string, pos: number): { token: Token; end: number } 
     return { token: { kind: TokenKind.RedirectDup, value: '>&1', pos }, end: pos + 3 };
   }
 
+  // >| (redirect out even under set -o noclobber, which this shell doesn't enforce): same as >.
+  // Claude Code's Bash tool ends every command with `pwd -P >| <file>`.
+  if (ch === '>' && next === '|') {
+    return { token: { kind: TokenKind.RedirectOut, value: '>', pos }, end: pos + 2 };
+  }
+
   // > (redirect out)
   if (ch === '>') {
     return { token: { kind: TokenKind.RedirectOut, value: '>', pos }, end: pos + 1 };

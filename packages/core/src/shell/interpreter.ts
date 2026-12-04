@@ -235,21 +235,16 @@ export class Interpreter {
   }
 
   private async executeListEntries(entries: ListNode['entries'], terminalStdin?: TerminalStdin, defaults?: StreamDefaults): Promise<number> {
-    let exitCode = 0;
-
-    for (let i = 0; i < entries.length; i++) {
-      const entry = entries[i];
-      exitCode = await this.executePipeline(entry.pipeline, terminalStdin, defaults);
-
-      // Check the connector on current entry to decide whether to continue
-      if (entry.connector === '&&' && exitCode !== 0) {
-        // Skip remaining entries until we find || or end
-        break;
-      }
-      if (entry.connector === '||' && exitCode === 0) {
-        // Skip remaining entries until we find && or end
-        break;
-      }
+    // && and || have equal precedence and group left to right, as in POSIX sh:
+    // `a || b && c` is `(a || b) && c`. A connector whose condition fails skips only the next
+    // pipeline, and the status carries on to the connector after it, so `false && x || y` runs y
+    // and `true || false && z` runs z. (Stopping at the first skip dropped the rest of the line:
+    // Claude Code's `source snap || true && eval '<command>'` never ran the command.)
+    let exitCode = await this.executePipeline(entries[0].pipeline, terminalStdin, defaults);
+    for (let i = 1; i < entries.length; i++) {
+      const connector = entries[i - 1].connector;
+      if ((connector === '&&' && exitCode !== 0) || (connector === '||' && exitCode === 0)) continue;
+      exitCode = await this.executePipeline(entries[i].pipeline, terminalStdin, defaults);
     }
 
     this.lastExitCode = exitCode;

@@ -97,7 +97,15 @@ export interface ChildProcessHooks {
   env?: Record<string, string | undefined>;
   /** The run's working directory now (it moves with process.chdir): children start there. */
   cwd?: () => string;
+  /**
+   * For a child given one of the program's open fds as stdout or stderr: a writer that appends
+   * to the file behind it, or null. Resolved when the child starts, since the program may close
+   * its copy of the fd right after spawning (Claude Code does).
+   */
+  outputTo?: (fd: number) => ((text: string) => void) | null;
 }
+
+type OutputSinks = { out?: ((text: string) => void) | null; err?: ((text: string) => void) | null };
 
 /**
  * Read-only questions a box answers without running a command, so a synchronous call that
@@ -132,6 +140,7 @@ export function createChildProcess(
     cmdLine: string,
     cwd: string | undefined,
     cb?: (err: Error | null, stdout: string, stderr: string) => void,
+    sinks: OutputSinks = {},
   ): void {
     // 'spawn' means the command started, so a command that doesn't exist never gets one (only
     // 'error', as in Node: execa waits for 'exit' forever after a 'spawn'). A missing command
@@ -176,6 +185,9 @@ export function createChildProcess(
           code: 'ENOENT', errno: -2, syscall: `spawn ${cmd0}`, path: cmd0,
         });
       }
+      // Output a program sent to one of its files (stdio: [.., fd, fd]) goes there, not to the pipes.
+      if (sinks.out && out) { sinks.out(out); out = ''; }
+      if (sinks.err && errOut) { sinks.err(errOut); errOut = ''; }
       const isEnoent = !!err && (err as { code?: string }).code === 'ENOENT';
       settled = true;
       clearTimeout(spawnTimer);
@@ -261,7 +273,12 @@ export function createChildProcess(
       });
       return child;
     }
-    drive(child, [command, ...args].map(quoteArg).join(' '), options.cwd);
+    const stdio = (options as { stdio?: unknown }).stdio;
+    const sink = (i: number) => {
+      const fd = Array.isArray(stdio) ? stdio[i] : undefined;
+      return typeof fd === 'number' && fd > 2 ? hooks.outputTo?.(fd) ?? null : null;
+    };
+    drive(child, [command, ...args].map(quoteArg).join(' '), options.cwd, undefined, { out: sink(1), err: sink(2) });
     return child;
   }
 

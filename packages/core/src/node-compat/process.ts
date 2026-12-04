@@ -55,6 +55,32 @@ export function createInteractiveStdin(
     } finally {
       pumping = false;
     }
+    if (!flowing && readers() > 0) void readablePump();
+  }
+
+  // Paused mode with 'readable' listeners (Ink, which Claude Code's TUI is built on): input is
+  // buffered, 'readable' says there is some, and read() hands it out (Node semantics). read()
+  // used to always return null, so such a program never saw a key.
+  const readBuffer: string[] = [];
+  const readers = () => listeners['readable']?.length ?? 0;
+  async function readablePump() {
+    if (pumping) return;
+    pumping = true;
+    try {
+      if (held.length > 0) { readBuffer.push(...held.splice(0)); emit('readable'); }
+      while (!flowing && !ended && input && readers() > 0) {
+        const chunk = await input.read();
+        if (chunk === null) { ended = true; emit('readable'); emit('end'); break; }
+        if (chunk === '') continue;
+        if (flowing || readers() === 0) { held.push(chunk); break; }
+        stdin.inputSeq++;
+        readBuffer.push(chunk);
+        emit('readable');
+      }
+    } finally {
+      pumping = false;
+    }
+    if (flowing) void pump();
   }
 
   const stdin = {
@@ -66,15 +92,32 @@ export function createInteractiveStdin(
     fd: 0,
     readable: true,
     setRawMode(v: boolean) { stdin.isRaw = !!v; setRawMode?.(!!v); return stdin; },
-    resume() { if (!flowing && !ended) { flowing = true; void pump(); } return stdin; },
+    resume() {
+      if (!flowing && !ended) {
+        flowing = true;
+        // What a 'readable' reader left unread comes first.
+        if (readBuffer.length > 0) held.unshift(readBuffer.splice(0).join(''));
+        void pump();
+      }
+      return stdin;
+    },
     pause() { flowing = false; return stdin; },
     setEncoding(enc: string) { encoding = enc; return stdin; },
-    read() { return null; },
+    read() {
+      if (readBuffer.length === 0) return null;
+      const text = readBuffer.splice(0).join('');
+      const out = encoding ? text : Buffer.from(text);
+      // In paused mode, what read() returns is also a 'data' event, as in Node.
+      if ((listeners['data']?.length ?? 0) > 0) emit('data', out);
+      return out;
+    },
     ref() { return stdin; },
     unref() { return stdin; },
     on(event: string, fn: (...a: unknown[]) => void) {
       (listeners[event] ||= []).push(fn);
-      if (event === 'data') stdin.resume();
+      // A 'readable' listener puts the stream in paused mode; 'data' alone makes it flow.
+      if (event === 'readable') { flowing = false; void readablePump(); }
+      else if (event === 'data' && readers() === 0) stdin.resume();
       return stdin;
     },
     addListener(event: string, fn: (...a: unknown[]) => void) { return stdin.on(event, fn); },
@@ -127,6 +170,19 @@ export function createInteractiveStdin(
      * the user. Prompt libraries (clack, prompts, inquirer) open one per question and
      * close it once answered, so unlike a stray listener this has a clear end.
      */
+    /**
+     * True while a program reads the terminal in raw mode: a full-screen or keypress-driven app
+     * (Ink apps such as Claude Code, editors). It waits on the person as long as they take, like
+     * a prompt. Prompt libraries turn raw mode off when they finish, so a listener they leave
+     * behind doesn't count.
+     */
+    isReadingRaw: () => {
+      if (!interactive || ended || !stdin.isRaw) return false;
+      const dataConsumers = (listeners['data'] ?? []).filter(
+        (fn) => !(fn as { __lifoKeypressSource?: boolean }).__lifoKeypressSource,
+      ).length;
+      return dataConsumers > 0 || readers() > 0;
+    },
     isPrompting: () =>
       interactive && !ended && !!input &&
       ((stdin as unknown as Record<symbol, number | undefined>)[OPEN_READLINE_INTERFACES] ?? 0) > 0,
@@ -149,7 +205,7 @@ export class ProcessExitError extends Error {
  * call clearLine/cursorTo/moveCursor; we emit the matching ANSI so they render in
  * xterm instead of throwing "clearLine is not a function".
  */
-function makeTtyStream(write: (data: string) => void, fd: number, isTTY: boolean) {
+function makeTtyStream(write: (data: string) => void, fd: number, isTTY: boolean, size: () => { columns: number; rows: number } = () => ({ columns: 80, rows: 24 })) {
   const cb = (maybeCb: unknown) => { if (typeof maybeCb === 'function') (maybeCb as () => void)(); };
   return {
     // Strings, Buffers and Uint8Arrays, as Node's (Next.js forwards its server's output as Buffers).
@@ -160,9 +216,14 @@ function makeTtyStream(write: (data: string) => void, fd: number, isTTY: boolean
     },
     isTTY,
     fd,
+    // Open for writing, as Node's are. Claude Code checks this every 30 s and exits as an
+    // orphan (code 129) when it's false: it was missing, so it read as false.
+    writable: true,
     bytesWritten: 0,
-    columns: 80,
-    rows: 24,
+    // The terminal's size, from the COLUMNS and LINES the shell sets for each command. Fixed at
+    // 80x24, a TUI (Claude Code, Ink apps) laid itself out for that, whatever the real terminal.
+    get columns() { return size().columns; },
+    get rows() { return size().rows; },
     // -1 → to line start, 1 → to line end, 0/default → entire line
     clearLine: (dir: number, done?: unknown) => { write(dir < 0 ? '\x1b[1K' : dir > 0 ? '\x1b[0K' : '\x1b[2K'); cb(done); return true; },
     clearScreenDown: (done?: unknown) => { write('\x1b[0J'); cb(done); return true; },
@@ -177,8 +238,9 @@ function makeTtyStream(write: (data: string) => void, fd: number, isTTY: boolean
       if (dy > 0) s += `\x1b[${dy}B`; else if (dy < 0) s += `\x1b[${-dy}A`;
       if (s) write(s); cb(done); return true;
     },
-    getColorDepth: () => (isTTY ? 8 : 1),
-    hasColors: () => isTTY,
+    // The box's terminal (xterm.js) shows 24-bit color.
+    getColorDepth: () => (isTTY ? 24 : 1),
+    hasColors: (count?: number) => isTTY && (count === undefined || count <= 2 ** 24),
     getWindowSize: () => [80, 24],
     // No events ever fire ('resize' included), but listeners must still attach and detach:
     // clack calls output.off('resize', ...) when a prompt is answered.
@@ -221,6 +283,10 @@ export interface ProcessOptions {
 
 export function createProcess(opts: ProcessOptions) {
   const startTime = Date.now();
+  const terminalSize = () => ({
+    columns: Number(opts.env?.COLUMNS) > 0 ? Number(opts.env.COLUMNS) : 80,
+    rows: Number(opts.env?.LINES) > 0 ? Number(opts.env.LINES) : 24,
+  });
   const listeners: Record<string, Array<(...args: unknown[]) => void>> = {};
   const onceWrapper = (event: string, fn: (...args: unknown[]) => void) => {
     const wrapped = Object.assign((...args: unknown[]) => {
@@ -256,8 +322,8 @@ export function createProcess(opts: ProcessOptions) {
     // on — matching how the command behaves in a real terminal. That also means
     // libraries like ora will call tty.WriteStream cursor methods, so we provide
     // them (emitting real ANSI so spinners/menus render in xterm).
-    stdout: makeTtyStream((d) => opts.stdout.write(d), 1, !!opts.interactive),
-    stderr: makeTtyStream((d) => opts.stderr.write(d), 2, !!opts.interactive),
+    stdout: makeTtyStream((d) => opts.stdout.write(d), 1, !!opts.interactive, terminalSize),
+    stderr: makeTtyStream((d) => opts.stderr.write(d), 2, !!opts.interactive, terminalSize),
     stdin: opts.stdin ?? {
       isTTY: false,
       isRaw: false,
