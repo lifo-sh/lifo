@@ -1,7 +1,7 @@
 {
   "name": "lifo-pkg-nix",
   "version": "0.1.0",
-  "description": "Real Nix packages in Lifo: `nix run` and `nix shell` with nixpkgs binaries from cache.nixos.org, in a Linux guest on WebAssembly (unkernel) or natively where real Nix exists",
+  "description": "Real Linux packages in Lifo: Alpine (apk) and Debian (apt) userlands, and `nix run` / `nix shell` with nixpkgs binaries, in a Linux guest on WebAssembly (unkernel) or natively where the host has them",
   "license": "MIT",
   "author": "Sanket Sahu",
   "type": "module",
@@ -16,6 +16,10 @@
     "./nix-shell": {
       "import": "./dist/nix-shell.js",
       "types": "./dist/nix-shell.d.ts"
+    },
+    "./linux": {
+      "import": "./dist/linux.js",
+      "types": "./dist/linux.d.ts"
     }
   },
   "files": [
@@ -27,7 +31,12 @@
   "lifo": {
     "commands": {
       "nix": "./dist/index.js",
-      "nix-shell": "./dist/nix-shell.js"
+      "nix-shell": "./dist/nix-shell.js",
+      "alpine": "./dist/bin/alpine.js",
+      "debian": "./dist/bin/debian.js",
+      "apk": "./dist/bin/apk.js",
+      "apt": "./dist/bin/apt.js",
+      "apt-get": "./dist/bin/apt-get.js"
     }
   },
   "keywords": [
@@ -35,7 +44,11 @@
     "nix",
     "nixpkgs",
     "unkernel",
-    "wasm"
+    "wasm",
+    "alpine",
+    "debian",
+    "apk",
+    "apt"
   ],
   "scripts": {
     "build": "vite build",

@@ -19,6 +19,10 @@
  *
  * In Node the kernel runs in a worker thread (Lifo's own event loop stays free); in a browser it
  * runs on the page's thread, loaded from the jsDelivr CDN rather than bundled.
+ *
+ * The same guest runs Alpine and Debian (distro.ts): each distro is attached to it on first use,
+ * and its programs run in namespaces whose root is the distro, next to Nix programs whose root
+ * is the box. withBox() is what both kinds of run share.
  */
 
 import type { KernelHandle } from 'unkernel';
@@ -32,7 +36,7 @@ export const UNKERNEL_VERSION = '0.2.0-261128-df6d726';
 export const UNKERNEL_CDN = `https://cdn.jsdelivr.net/npm/unkernel@${UNKERNEL_VERSION}/dist/web.mjs`;
 
 /** The guest's DNS server on unkernel's user-mode network (its NetStack). */
-const GUEST_DNS = '10.0.2.3';
+export const GUEST_DNS = '10.0.2.3';
 
 type Sdk = typeof import('unkernel');
 
@@ -41,7 +45,18 @@ export interface GuestOptions {
   log?: (msg: string) => void;
 }
 
-export interface RunRequest {
+/** A program's streams: what it reads, where its output goes, and how it is stopped. */
+export interface GuestIo {
+  /** Bytes for stdin (then end of file), or null for none. */
+  stdin: Uint8Array | null;
+  /** Run on a pseudo-terminal of this size, with `input` feeding it keystrokes. */
+  tty?: { cols: number; rows: number; input: () => Promise<string | null> };
+  stdout: (s: string) => void;
+  stderr: (s: string) => void;
+  signal: AbortSignal;
+}
+
+export interface RunRequest extends GuestIo {
   vfs: VFS;
   cwd: string;
   env: Record<string, string>;
@@ -51,13 +66,6 @@ export interface RunRequest {
   path: string[];
   /** A CA bundle in the store: SSL_CERT_FILE, and /etc/ssl/certs/ca-certificates.crt if the box has none. */
   caBundle?: string | null;
-  /** Bytes for stdin (then end of file), or null for none. */
-  stdin: Uint8Array | null;
-  /** Run on a pseudo-terminal of this size, with `input` feeding it keystrokes. */
-  tty?: { cols: number; rows: number; input: () => Promise<string | null> };
-  stdout: (s: string) => void;
-  stderr: (s: string) => void;
-  signal: AbortSignal;
 }
 
 let current: Promise<Guest> | null = null;
@@ -79,7 +87,8 @@ export function wantsNetwork(env: Record<string, string>): boolean {
   return env.LIFO_NIX_NET !== '0' && (isNode() || !!env.LIFO_NIX_WISP);
 }
 
-async function loadSdk(env: Record<string, string>): Promise<Sdk> {
+/** The unkernel SDK: the npm package in Node, the CDN's copy in a browser (loaded once). */
+export async function loadSdk(env: Record<string, string>): Promise<Sdk> {
   if (isNode()) {
     await ensureNodeJspi();
     return nodeImport<Sdk>('unkernel');
@@ -91,8 +100,11 @@ export class Guest {
   /** Busybox's applet names, which run as programs in every box (sh, env, cat, ...). */
   applets = new Set<string>();
   private seq = 0;
+  /** What to undo before the guest stops (distros attached to it: their disks and locks). */
+  private cleanups: Array<() => Promise<void>> = [];
 
   private constructor(
+    readonly sdk: Sdk,
     readonly kernel: KernelHandle,
     readonly store: NixStore,
     readonly net: boolean,
@@ -131,7 +143,7 @@ export class Guest {
       mounts: { '/nix': { fs: store.fs(), readOnly: true, requestTimeout: 0 } },
       log,
     } as Parameters<Sdk['createKernel']>[0]);
-    const guest = new Guest(kernel, store, !!net, Date.now() - t0);
+    const guest = new Guest(sdk, kernel, store, !!net, Date.now() - t0);
     const list = await kernel.exec('/bin/busybox', ['--list']);
     for (const name of list.stdout.split('\n')) if (name) guest.applets.add(name);
     return guest;
@@ -144,6 +156,7 @@ export class Guest {
     if (!g) return;
     const guest = await g.catch(() => null);
     if (!guest) return;
+    for (const undo of guest.cleanups.splice(0).reverse()) await undo().catch(() => {});
     await guest.kernel.exec('/bin/poweroff', ['-f']).catch(() => {});
     await Promise.race([guest.kernel.exited, new Promise((r) => setTimeout(r, 2000))]);
     try {
@@ -151,6 +164,11 @@ export class Guest {
     } catch {
       // Already gone.
     }
+  }
+
+  /** Run `undo` before this guest stops (Guest.shutdown). */
+  onShutdown(undo: () => Promise<void>): void {
+    this.cleanups.push(undo);
   }
 
   private boxFs(vfs: VFS, caBundle: string | null): BoxFs {
@@ -173,10 +191,7 @@ export class Guest {
 
   /** Run a program with the box as its file system. Resolves with its exit status. */
   async run(req: RunRequest): Promise<number> {
-    const root = `/lifo/run${++this.seq}`;
-    const fs = this.boxFs(req.vfs, req.caBundle ?? null);
-    const mount = await this.kernel.mount(root, fs);
-    try {
+    return this.withBox(this.boxFs(req.vfs, req.caBundle ?? null), req, (root) => {
       const script = [
         'R=$1; W=$2; shift 2',
         `/bin/mount --rbind /dev "$R/dev" && /bin/mount -t proc proc "$R/proc" && /bin/mount -t sysfs sysfs "$R/sys" && /bin/mount --bind /nix "$R/nix" && /bin/mount --bind /bin "$R${HELPER_BIN}" || exit 125`,
@@ -188,14 +203,28 @@ export class Guest {
         env.SSL_CERT_FILE ??= req.caBundle;
         env.NIX_SSL_CERT_FILE ??= req.caBundle;
       }
-      return req.tty ? await this.runPty(args, env, req) : await this.runPipes(args, env, req);
+      return { args, env };
+    });
+  }
+
+  /**
+   * Mount `fs` (the box's files) at a fresh path, start `/bin/unshare` with the arguments and
+   * environment `build` makes for that path, and unmount it once the program has ended (after
+   * writing back what it left buffered). Resolves with the exit status.
+   */
+  async withBox(fs: BoxFs, io: GuestIo, build: (root: string) => { args: string[]; env: Record<string, string> }): Promise<number> {
+    const root = `/lifo/run${++this.seq}`;
+    const mount = await this.kernel.mount(root, fs);
+    try {
+      const { args, env } = build(root);
+      return io.tty ? await this.runPty(args, env, io) : await this.runPipes(args, env, io);
     } finally {
       fs.flushAll();
       await mount.unmount().catch(() => {});
     }
   }
 
-  private async runPipes(args: string[], env: Record<string, string>, req: RunRequest): Promise<number> {
+  private async runPipes(args: string[], env: Record<string, string>, req: GuestIo): Promise<number> {
     const sub = await this.kernel.spawn('/bin/unshare', args, { pty: false, env, cwd: '/' });
     const onAbort = () => {
       sub.kill('SIGINT');
@@ -219,7 +248,7 @@ export class Guest {
     }
   }
 
-  private async runPty(args: string[], env: Record<string, string>, req: RunRequest): Promise<number> {
+  private async runPty(args: string[], env: Record<string, string>, req: GuestIo): Promise<number> {
     const tty = req.tty!;
     const pty = await this.kernel.spawn('/bin/unshare', args, { cols: tty.cols, rows: tty.rows, env, cwd: '/' });
     let done = false;

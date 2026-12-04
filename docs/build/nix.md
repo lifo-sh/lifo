@@ -16,10 +16,13 @@ nix-shell -p cowsay --run 'cowsay hello from nixpkgs'
 nix shell nixpkgs#python3                     # a shell with python3 on the path; exit to leave
 ```
 
+The same package gives a box Alpine and Debian, with `apk` and `apt`, in the same Linux guest:
+see [Linux packages](linux.md).
+
 Every program reads and writes the box's files: the working directory, absolute paths, `HOME`
 and `/tmp` are the box's own, so `sqlite3` above leaves `shop.db` in the box for the next
 command (or the file explorer) to see. Try them in the playground's
-[Nix packages](/playground?example=nix) example.
+[Linux packages](/playground?example=linux) example.
 
 ## From your code
 

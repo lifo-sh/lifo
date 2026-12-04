@@ -15,6 +15,8 @@ const BunExample = lazy(() => import('@/examples/bun'));
 const ExplorerExample = lazy(() => import('@/examples/explorer'));
 const FfmpegExample = lazy(() => import('@/examples/ffmpeg'));
 const PythonExample = lazy(() => import('@/examples/python'));
+const AlpineExample = lazy(() => import('@/examples/alpine'));
+const DebianExample = lazy(() => import('@/examples/debian'));
 const NixExample = lazy(() => import('@/examples/nix'));
 const ViteReactExample = lazy(() => import('@/examples/vite-react'));
 const ViteReactTsExample = lazy(() => import('@/examples/vite-react-ts'));
@@ -84,7 +86,9 @@ export const examples: ExampleConfig[] = [
   // ── Installable Packages ──
   { id: 'git', label: 'Git', group: 'Installable Packages', Component: GitExample },
   { id: 'python', label: 'Python', group: 'Installable Packages', Component: PythonExample },
-  { id: 'nix', label: 'Nix packages (nixpkgs)', group: 'Installable Packages', Component: NixExample },
+  { id: 'alpine', label: 'Alpine (apk)', group: 'Installable Packages', subgroup: 'Linux packages', Component: AlpineExample },
+  { id: 'debian', label: 'Debian (apt)', group: 'Installable Packages', subgroup: 'Linux packages', Component: DebianExample },
+  { id: 'nix', label: 'Nix (nixpkgs)', group: 'Installable Packages', subgroup: 'Linux packages', Component: NixExample },
   { id: 'ffmpeg', label: 'FFmpeg', group: 'Installable Packages', Component: FfmpegExample },
   { id: 'orchd', label: 'ORCHD (orchd.json)', group: 'Installable Packages', Component: OrchdExample },
   // ── Develop ──
@@ -94,7 +98,11 @@ export const examples: ExampleConfig[] = [
 
 export const exampleGroups: ExampleGroup[] = ['Examples', 'Real-World Stacks', 'Installable Packages', 'Develop'];
 
+/** Ids that moved: old links keep working. */
+const RENAMED: Record<string, string> = { linux: 'alpine' };
+
 export function findExample(id: string): ExampleConfig {
+  id = RENAMED[id] ?? id;
   return examples.find((e) => e.id === id) ?? examples[0];
 }
 

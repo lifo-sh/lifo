@@ -41,6 +41,11 @@ export function setNativeHost(host: NativeHost | null): void {
   nativeHost = host;
 }
 
+/** The host path of a box path, as the embedder's hook says (null when it can't). */
+export function hostPathOf(vfsPath: string): string | null {
+  return nativeHost?.hostPath?.(vfsPath) ?? null;
+}
+
 type Proc = { platform: string; env: Record<string, string | undefined> };
 
 async function executable(fs: typeof import('node:fs/promises'), path: string): Promise<boolean> {
@@ -81,7 +86,7 @@ const SKIP = new Set(['node_modules']);
 const MAX_COPY_BYTES = 512 * 1024 * 1024;
 
 /** What was at a path of the copy before the command ran: a file (its host mtime and size), a directory or a symlink. */
-type Copied = { kind: 'file'; stamp: string } | { kind: 'dir' } | { kind: 'link'; target: string };
+export type Copied = { kind: 'file'; stamp: string } | { kind: 'dir' } | { kind: 'link'; target: string };
 
 const stampOf = (st: { mtimeMs: number; size: number }) => `${st.mtimeMs}:${st.size}`;
 
@@ -103,7 +108,7 @@ function removeFromBox(vfs: VFS, path: string): void {
 }
 
 /** Copy a box directory to the host, returning what was copied, to diff against afterwards. */
-async function copyOut(vfs: VFS, from: string, to: string, fs: typeof import('node:fs/promises')): Promise<Map<string, Copied>> {
+export async function copyOut(vfs: VFS, from: string, to: string, fs: typeof import('node:fs/promises')): Promise<Map<string, Copied>> {
   const seen = new Map<string, Copied>();
   let total = 0;
   const walk = async (dir: string, rel: string) => {
@@ -139,7 +144,7 @@ async function copyOut(vfs: VFS, from: string, to: string, fs: typeof import('no
  * directories and symlinks. A symlink is compared as a link (`nix build` leaves `result`
  * pointing into the host's /nix/store, which the box doesn't have, so following it finds nothing).
  */
-async function copyBack(vfs: VFS, base: string, tmp: string, before: Map<string, Copied>, fs: typeof import('node:fs/promises')) {
+export async function copyBack(vfs: VFS, base: string, tmp: string, before: Map<string, Copied>, fs: typeof import('node:fs/promises')) {
   const boxPath = (r: string) => `${base === '/' ? '' : base}${r}`;
   const now = new Set<string>();
   const walk = async (rel: string) => {

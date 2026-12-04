@@ -29,10 +29,11 @@ import {
   type BoxAuth,
   type Kernel,
 } from '@lifo-sh/core';
-import type { CommandContext, ITerminal } from '@lifo-sh/core';
+import type { ITerminal } from '@lifo-sh/core';
 import { registerAgentCommands } from './agent';
 import { registerBoxCommands } from './box-commands';
-import { SITE_ORIGIN, askSite, relayUrl } from './site';
+import { SITE_ORIGIN, askSite } from './site';
+import { registerLinuxCommands } from './linux-commands';
 
 /**
  * CORS-proxy env for every browser box (git clone, expo, etc. can't reach
@@ -117,18 +118,8 @@ export async function bootShell(
   const registry = createDefaultRegistry();
   // git, editors, pagers, Python and the rest: the same in every playground box (box-commands.ts).
   registerBoxCommands((name, command) => registry.register(name, command), opts.pkgs);
-  // Nix (lifo-pkg-nix): real nixpkgs binaries in a Linux guest on WebAssembly. Loaded the first
-  // time someone types `nix`; the kernel (about 12 MB) and the packages download only then. The
-  // guest reaches the internet through the page's relay when there is one.
-  const withRelay = async (ctx: CommandContext) => {
-    if (!ctx.env.LIFO_NIX_WISP) {
-      const url = await relayUrl();
-      if (url) ctx.env = { ...ctx.env, LIFO_NIX_WISP: url };
-    }
-    return ctx;
-  };
-  registry.register('nix', async (ctx) => (await import('lifo-pkg-nix')).default(await withRelay(ctx)));
-  registry.register('nix-shell', async (ctx) => (await import('lifo-pkg-nix')).nixShell(await withRelay(ctx)));
+  // nix, alpine, debian, apk and apt (lifo-pkg-nix), loaded on first use (linux-commands.ts).
+  registerLinuxCommands((name, command) => registry.register(name, command), (fallback) => registry.addFallback(fallback));
   if (opts.pkgs?.includes('agent')) registerAgentCommands(registry);
   bootLifoPackages(kernel.vfs, registry);
 

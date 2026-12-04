@@ -9,6 +9,7 @@ import { PreviewTabs, type PreviewTab } from '@/components/preview-tabs';
 import { TerminalArea } from '@/components/terminal-area';
 import { bootShell, browserCorsEnv, playgroundAuth } from '@/lib/shell';
 import { connectWorkerPreviews } from '@/lib/worker-previews';
+import { registerLinuxCommands } from '@/lib/linux-commands';
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable';
 
 export interface ProjectExampleProps {
@@ -26,8 +27,9 @@ export interface ProjectExampleProps {
   /** Offer "Prune node_modules" in the box menu (Expo projects) — shrinks the
    *  box to just what Metro needs before snapshotting. */
   pruneable?: boolean;
-  /** Extra in-VM packages to register in this example's shells (git is always on). */
-  pkgs?: Array<'git' | 'ffmpeg' | 'orchd'>;
+  /** Extra in-VM packages to register in this example's shells (git is always on). `linux`: nix, alpine,
+   *  debian, apk and apt (lifo-pkg-nix), which every page shell has; terminal 0 needs them registered here. */
+  pkgs?: Array<'git' | 'ffmpeg' | 'orchd' | 'linux'>;
   /**
    * Run the box in a Web Worker (WorkerSandbox) instead of the page. Needed for tools that
    * use WebAssembly threads, which a page's main thread refuses: Vite 8 (Rolldown, Oxc) and
@@ -120,6 +122,7 @@ export function ProjectExample({ title, subtitle, files, cwd, previewPort, previ
     // through Sandbox.create, so without this it lacked nano, vi, less, python and whatever
     // `pkgs` asked for ("nano: command not found" in the first terminal of every project).
     registerBoxCommands((name, command) => sb.commands.register(name, command), pkgs);
+    if (pkgs?.includes('linux')) registerLinuxCommands((name, command) => sb.commands.register(name, command), (fallback) => sb.commands.fallback(fallback));
     sandboxRef.current = sb;
     setSandbox(sb);
 
@@ -140,7 +143,7 @@ export function ProjectExample({ title, subtitle, files, cwd, previewPort, previ
     if (!sb) return;
     void bootShell(term, sb.kernel, {
       network: true,
-      pkgs: pkgs ?? ['git'],
+      pkgs: (pkgs ?? ['git']).filter((p) => p !== 'linux') as Array<'git' | 'ffmpeg' | 'orchd'>,
       cwd,
       env: { ...browserCorsEnv(), ...env },
     });
