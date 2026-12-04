@@ -4,6 +4,7 @@ import { Buffer } from './buffer.js';
 import type { VirtualRequestHandler, VirtualResponse } from '../kernel/index.js';
 import { makeProxyingFetch } from './proxy-fetch.js';
 import type { ActivityTracker } from './activity.js';
+import { bindToRun } from './host-rejections.js';
 import { dispatchRequest, LIFO_HEADER } from '../kernel/network/dispatch.js';
 
 type HeaderValue = string | number | string[];
@@ -635,11 +636,12 @@ class Server extends EventEmitter {
         req.emit('end');
       });
     };
-    this.portRegistry.set(port, handler);
+    // A request runs on behalf of this server's program, whoever sent it (host-rejections.ts).
+    this.portRegistry.set(port, bindToRun(handler));
 
     // WebSocket upgrade delivery (e.g. Vite's HMR server attaches an
     // 'upgrade' listener and runs the ws frame protocol over the socket).
-    getUpgradeHandlers(this.portRegistry).set(port, (req, socket, head) => {
+    const upgrade: UpgradeHandler = (req, socket, head) => {
       if (this.listenerCount('upgrade') === 0) return false;
       const msg = new IncomingMessage(0, '', req.headers);
       msg.method = req.method;
@@ -649,7 +651,8 @@ class Server extends EventEmitter {
       Object.assign(msg, { socket, connection: socket });
       this.emit('upgrade', msg, socket, head);
       return true;
-    });
+    };
+    getUpgradeHandlers(this.portRegistry).set(port, bindToRun(upgrade));
 
     // Track this server
     this._activeServers.push(this);

@@ -73,6 +73,7 @@ import { createEsbuild } from '../../node-compat/esbuild.js';
 import * as nodeTimers from '../../node-compat/timers.js';
 import { createActivityTracker, pendingWasm, trackWebAssembly, trackResponseBody } from '../../node-compat/activity.js';
 import { createNapiWasiRuntime, isNapiWasiLoader, isWasmThreadsUnavailable } from '../../node-compat/napi-wasi/index.js';
+import { hostTracksRejections, runWithRejections, type RunRejections } from '../../node-compat/host-rejections.js';
 
 /**
  * Native-backed stand-in for the `fetch-nodeshim` package. minifetch ships its
@@ -2424,8 +2425,10 @@ function createNodeRun(
 		// Inject Rollup/esbuild interop helpers so bundled npm packages can find them
 		const savedHelpers: Record<string, unknown> = {};
 		for (const k of Object.keys(_rollupHelpers)) { savedHelpers[k] = ga[k]; ga[k] = _rollupHelpers[k]; }
-		// Capture unhandled promise rejections from fire-and-forget async actions
+		// Capture unhandled promise rejections from fire-and-forget async actions (the reason
+		// can be anything, undefined included, so `rejected` says whether there was one).
 		let pendingRejection: unknown = null;
+		let rejected = false;
 		// Resolves when the run should end because of an async exit — e.g. an
 		// interactive keypress handler (Expo's Ctrl+C) calls process.exit(), which
 		// throws ProcessExitError from the detached stdin pump. Without this the
@@ -2452,16 +2455,31 @@ function createNodeRun(
 			return String(reason);
 		};
 
-		const rejectionHandler = (event: PromiseRejectionEvent) => {
-			pendingRejection = event.reason;
-			event.preventDefault(); // prevent browser default logging
-			if (event.reason instanceof ProcessExitError) {
+		const onRejection = (reason: unknown) => {
+			pendingRejection = reason;
+			rejected = true;
+			if (reason instanceof ProcessExitError) {
 				signalExit();
-			} else if (!isWasmThreadsUnavailable(event.reason)) {
-				ctx.stderr.write(`[unhandledRejection] ${describeRejection(event.reason)}\n`);
+			} else if (!isWasmThreadsUnavailable(reason)) {
+				ctx.stderr.write(`[unhandledRejection] ${describeRejection(reason)}\n`);
 			}
 		};
-		if (typeof globalThis.addEventListener === 'function') {
+		// On a Node host the run's rejections come from the host process, attributed to this run
+		// (host-rejections.ts); in a browser, from the realm's event.
+		// There a rejection is known to be this run's, so it also ends a run that's waiting on a
+		// server, as it would end that Node process.
+		const runRejections: RunRejections = {
+			live: true,
+			onRejection: (reason) => {
+				onRejection(reason);
+				signalExit();
+			},
+		};
+		const rejectionHandler = (event: PromiseRejectionEvent) => {
+			event.preventDefault(); // prevent browser default logging
+			onRejection(event.reason);
+		};
+		if (!hostTracksRejections() && typeof globalThis.addEventListener === 'function') {
 			globalThis.addEventListener('unhandledrejection', rejectionHandler as EventListener);
 		}
 
@@ -2472,7 +2490,8 @@ function createNodeRun(
 		const mainImportMetaResolve = (specifier: string) => { throw new Error(`import.meta.resolve('${specifier}') is not supported`); };
 		try {
 			const fn = new Function('return ' + wrapped + `\n//# sourceURL=${filename}`)();
-			const result = fn(
+			// Everything the program starts from here carries this run's context (host-rejections.ts).
+			const result = runWithRejections(runRejections, () => fn(
 				exports, nodeRequire, module, filename, dir,
 				nodeConsole, process, Buffer,
 				// Node-like timers (Timeout objects with unref/ref) — see executeModule.
@@ -2483,7 +2502,7 @@ function createNodeRun(
 				undefined, undefined, undefined, NODE_NAVIGATOR,
 				nodeFetch, // fetch (CORS-proxied for known hosts)
 				runSetImmediate, runClearImmediate,
-			);
+			));
 			if (print) printed = { value: result };
 
 			// Await if ESM (async IIFE returns a promise). The synchronous body of
@@ -2543,7 +2562,7 @@ function createNodeRun(
 						new Promise<'tick'>((r) => setTimeout(() => r('tick'), tickMs)),
 						exitPromise.then(() => 'exit' as const),
 					]);
-					if (tick === 'exit' || ctx.signal.aborted || pendingRejection || asyncExitCode !== null) break;
+					if (tick === 'exit' || ctx.signal.aborted || rejected || asyncExitCode !== null) break;
 					elapsed = Date.now() - startedAt;
 					activeServers = getActiveServers();
 					if (activeServers && activeServers.length > 0) break;
@@ -2603,7 +2622,7 @@ function createNodeRun(
 					]);
 
 					// On abort or an async process.exit(), close all active servers.
-					if (ctx.signal.aborted || pendingRejection || asyncExitCode !== null) {
+					if (ctx.signal.aborted || rejected || asyncExitCode !== null) {
 						for (const server of [...activeServers]) {
 							server.close();
 						}
@@ -2617,7 +2636,7 @@ function createNodeRun(
 			if (asyncExitCode !== null) return asyncExitCode;
 
 			// If an async action failed (e.g. unhandled rejection from ProcessExitError)
-			if (pendingRejection) {
+			if (rejected) {
 				if (pendingRejection instanceof ProcessExitError) return pendingRejection.exitCode;
 				return 1;
 			}
@@ -2645,7 +2664,9 @@ function createNodeRun(
 			}
 			// Host threads of wasm addons (napi-wasi) don't outlive the run that started them.
 			napiWasi.dispose();
-			// Remove unhandled rejection listener
+			// Remove unhandled rejection listener; rejections from this run's code after it ends
+			// are dropped, as the process that made them is gone.
+			runRejections.live = false;
 			if (typeof globalThis.removeEventListener === 'function') {
 				globalThis.removeEventListener('unhandledrejection', rejectionHandler as EventListener);
 			}
