@@ -13,6 +13,17 @@ function quoteArg(a: string): string {
   return "'" + a.replace(/'/g, `'\\''`) + "'";
 }
 
+/**
+ * The error exec and execFile call back with: the run's own, or for a non-zero exit Node's
+ * "Command failed", with the exit code as `code`. Code that probes for a tool
+ * (`exec('command -v sqlite3', (err) => ...)`) or checks that a step worked reads it; without
+ * it every exit but 127 looked like success.
+ */
+function callbackError(err: Error | null, code: number, cmdLine: string, stderr: string): Error | null {
+  if (err || !code) return err;
+  return Object.assign(new Error(`Command failed: ${cmdLine}\n${stderr}`), { code, killed: false, signal: null, cmd: cmdLine });
+}
+
 /** A readable-ish stream stub for a child's stdout/stderr. */
 /**
  * Node's ChildProcess: what spawn/exec/execFile return, and a class code can check against or
@@ -213,7 +224,7 @@ export function createChildProcess(
       // Readable streams end with 'close' after 'end': Metro's node file crawler (findNative)
       // resolves its crawl only from `child.stdout.on('close')`.
       const finish = () => {
-        if (cb) cb(err, out, errOut || (err ? err.message : ''));
+        if (cb) cb(callbackError(err, code, cmdLine, errOut), out, errOut || (err ? err.message : ''));
         finishChild(child, out, errOut || (err ? err.message : ''), err ? 1 : code, null);
       };
       // A command that finished within its first task: 'spawn' now, the rest a task later, so
