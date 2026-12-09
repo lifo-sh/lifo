@@ -75,8 +75,8 @@ installs is there for every box. Box files are never in it.
   file (`layer.img.lock`, "pid:thread"); images in `~/.cache/lifo-linux/images`, downloaded once
   by unkernel's `fetchDistro` and checked against the release's SHA-256.
 - Browsers: IndexedDB through unkernel's `openDataDisk` (`kwdisk:lifo-linux-<distro>-v1`), held
-  with a Web Lock; images read lazily over HTTP from mirror.unkernel.dev, which serves unkernel's
-  GitHub release with CORS and Range (GitHub's own release URLs have no CORS).
+  with a Web Lock; images read lazily over HTTP from lifo.sh (`https://lifo.sh/linux/v<unkernel version>/`), which
+  serves unkernel's GitHub release with CORS and Range (GitHub's own release URLs have no CORS).
 - A second process or tab gets a layer in memory for its session, with a note. `--reset` deletes
   the layer (it fails while a program runs in the distro, or while another process owns it).
 
@@ -168,7 +168,7 @@ guest is shared, and whichever command boots it first decides.
 - CPU-heavy work is several times slower than native (an emulated CPU with a JIT).
 - Alpine and Debian: programs run as root; a server a distro program starts can't be reached from
   the box yet; the box's `/tmp` can't hold Unix sockets; the browser reads the images from
-  mirror.unkernel.dev unless `LIFO_LINUX_IMAGES` says otherwise.
+  lifo.sh unless `LIFO_LINUX_IMAGES` says otherwise.
 
 ## Licenses
 

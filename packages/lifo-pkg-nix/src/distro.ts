@@ -56,8 +56,13 @@ export function isDistro(name: string | undefined): name is DistroName {
 /** Top-level directories that are the distro's own; any other directory the box has is bound in. */
 const DISTRO_OWNED = new Set(['bin', 'boot', 'dev', 'etc', 'lib', 'lib32', 'lib64', 'libx32', 'nix', 'opt', 'proc', 'root', 'run', 'sbin', 'sys', 'usr', 'var', 'kw', 'lifo']);
 
-/** Where browsers read the images (any copy of unkernel's release directory, with CORS and Range). */
-export const DEFAULT_IMAGE_BASE = `https://mirror.unkernel.dev/github/pithings/unkernel/releases/download/v${UNKERNEL_VERSION}/`;
+/**
+ * Where browsers read the images: lifo.sh's copy of unkernel's release directory (CORS for every
+ * origin, Range, immutable; lifo-sh/website scripts/fetch-linux-images.sh). GitHub's release URLs
+ * have no CORS, and mirror.unkernel.dev serves only unkernel's own origins. LIFO_LINUX_IMAGES
+ * names another copy.
+ */
+export const DEFAULT_IMAGE_BASE = `https://lifo.sh/linux/v${UNKERNEL_VERSION}/`;
 
 /**
  * The layer's size: unkernel's template is 4 GiB (ext4, sparse). Growing it costs a one-time

@@ -127,7 +127,7 @@ What `apk` and `apt` install goes into the layer and is kept:
 | Where | The image | The layer |
 | --- | --- | --- |
 | Node.js | Downloaded once from unkernel's GitHub release, checked against its SHA-256, into `~/.cache/lifo-linux/images` | `~/.cache/lifo-linux/<distro>/layer.img`, an ext4 image, sparse (4 GiB at most, a few MiB on disk at first) |
-| Browsers | Read in pieces over HTTP as programs need them, from mirror.unkernel.dev | IndexedDB, `kwdisk:lifo-linux-<distro>-v1` |
+| Browsers | Read in pieces over HTTP as programs need them, from lifo.sh | IndexedDB, `kwdisk:lifo-linux-<distro>-v1` |
 
 A layer belongs to the machine (Node.js) or the site (browsers), not to one box: install `jq`
 once and every box there has it. Box files are never in the layer; they're bound in from the
@@ -171,8 +171,8 @@ headless Chrome 149) on 2026-11-29:
 - **Sockets in `/tmp`.** The box's `/tmp` is bound in, and it can't hold Unix sockets.
 - **The browser's network** needs a Wisp relay, and the guest sees every name resolve (a bad
   one fails when connecting).
-- **Images.** Browsers read them from mirror.unkernel.dev (`LIFO_LINUX_IMAGES` names another
-  copy of unkernel's release).
+- **Images.** Browsers read them from lifo.sh's copy of unkernel's release
+  (`https://lifo.sh/linux/v<unkernel version>/`; `LIFO_LINUX_IMAGES` names another copy).
 
 The package's [README](https://github.com/lifo-sh/lifo/tree/main/packages/lifo-pkg-nix) lists
 every setting (`LIFO_LINUX`, `LIFO_LINUX_PERSIST=0`, `LIFO_LINUX_BACKEND`, ...). The package is
