@@ -1,6 +1,6 @@
 {
   "name": "lifo-pkg-nix",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Real Linux packages in Lifo: Alpine (apk) and Debian (apt) userlands, and `nix run` / `nix shell` with nixpkgs binaries, in a Linux guest on WebAssembly (unkernel) or natively where the host has them",
   "license": "MIT",
   "author": "Sanket Sahu",
