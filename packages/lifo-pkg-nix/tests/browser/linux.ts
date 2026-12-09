@@ -1,5 +1,5 @@
 // Alpine and Debian in the browser, end to end, without the playground's UI: a VFS, the commands,
-// the images from mirror.unkernel.dev, the layers in IndexedDB. run.mjs drives it in headless
+// the images from lifo.sh, the layers in IndexedDB. run.mjs drives it in headless
 // Chromium (PAGE=linux.html) and reads window.__nixResults. ?wisp=<relay> gives the guest a
 // network (apk add, apt install); ?only=<name> runs the cases whose name has it.
 import { VFS } from '@lifo-sh/core';
