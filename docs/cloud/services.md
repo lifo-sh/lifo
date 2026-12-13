@@ -70,11 +70,18 @@ browser info        # backend: Chromium on Lifo's Browser service (box "my-api")
 
   Outside a cloud box, get an endpoint from code: `(await LifoServices.connect({ token })).browserSession('my-box')`
   returns `{ wsEndpoint, screencastUrl }` (the URL is good for 5 minutes to connect).
-- **Any CDP endpoint.** Set `BROWSER_WS_ENDPOINT` to your own Chromium's WebSocket
-  (`chrome --remote-debugging-port`) and `browser` drives that instead.
-- **Network.** Pages reach the public internet only: loopback, private ranges and cloud metadata
-  addresses are refused, and so are `file://` and `chrome://` URLs. Nothing leaves your box but
-  the URLs you open (no files are uploaded), so `browser` doesn't ask first.
+- **Your own Chromium.** Set `BROWSER_WS_ENDPOINT` to the browser-level CDP WebSocket for
+  a running Chromium, such as a local Chrome with remote debugging enabled or a
+  [Cloudbrowser hosted Chrome desktop](https://cloudbrowser.tv/virtual-browser#virtual-browser-automation).
+  Use a dedicated test browser with one prepared tab, then run `browser info` to check for
+  `Chromium over CDP (BROWSER_WS_ENDPOINT)` and `browser title` to confirm the page. Lifo
+  uses the first page returned by CDP, or creates a blank page if there are none. The
+  browser owner controls its lifetime and network policy. Keep authenticated endpoints
+  in a trusted, temporary configuration and out of shared box snapshots.
+- **Lifo Browser service network.** Pages reach the public internet only: loopback, private
+  ranges and cloud metadata addresses are refused, and so are `file://` and `chrome://` URLs.
+  Nothing leaves your box but the URLs you open (no files are uploaded), so `browser` doesn't
+  ask first.
 - **Limits (preview):** browsers for 3 boxes at once per account, 8 tabs per box, sessions up to 60
   minutes (reconnect for more), and one Chromium per account capped at 1 GB.
 
