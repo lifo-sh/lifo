@@ -99,6 +99,23 @@ console.log(typeof m.default, m.default());
     expect(stdout).toBe('function init\n');
   });
 
+  it('a primitive default (42, 0, null) is reachable through import * as and import()', async () => {
+    vfs.writeFile('/tmp/n.mjs', `export default 42;\n`);
+    vfs.writeFile('/tmp/z.mjs', `export default 0;\n`);
+    vfs.writeFile('/tmp/nil.mjs', `export default null;\n`);
+    const { code, stdout, stderr } = await run(`
+import * as ns from './n.mjs';
+import * as nil from './nil.mjs';
+import d, * as zs from './z.mjs';
+const m = await import('./n.mjs');
+const z = await import('./z.mjs');
+console.log(ns.default, nil.default, d, zs.default, m.default, z.default);
+    `);
+    expect(stderr).toBe('');
+    expect(code).toBe(0);
+    expect(stdout).toBe('42 null 0 0 42 0\n');
+  });
+
   it('export default keeps named exports (export async function)', async () => {
     vfs.writeFile('/tmp/dep2.mjs', `
 export default function init() {}

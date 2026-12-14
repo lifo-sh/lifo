@@ -252,6 +252,12 @@ function cjsDecl(name: string): string {
 	return CJS_WRAPPER_PARAMS.has(name) ? 'var' : 'const';
 }
 
+/** The value `import * as` binds: a module whose default is a primitive
+ * (`export default 42`) still has a namespace with `.default`, so wrap it (#182). */
+function nsRequire(mod: string): string {
+	return `((m) => m !== null && (typeof m === "object" || typeof m === "function") ? m : { default: m })(require(${mod}))`;
+}
+
 /** CJS namespace interop for `import * as` transforms: a CJS-shaped module (a
  * default-only ESM module transformed to `module.exports = fn`, or plain CJS)
  * has no `.default`, but ESM's `import * as` namespace must expose one. Non-
@@ -599,6 +605,7 @@ const LIFO_REQUIRE_PRELUDE =
 	'var w = globalThis[Symbol.for("lifo.wasm.deferred")], s = w ? w.seq() : 0; ' +
 	'var m = require(id); ' +
 	'if (m != null && !m.__esModule && (typeof m === "object" || typeof m === "function") && !("default" in m)) { try { Object.defineProperty(m, "default", { value: m, configurable: true }); } catch (e) {} } ' +
+	'if (m === null || (typeof m !== "object" && typeof m !== "function")) m = { default: m }; ' +
 	'var p = w && w.after(s); return p ? p.then(function () { return m; }) : m; };\n';
 
 /**
@@ -874,7 +881,7 @@ export function transformEsmToCjs(source: string): string {
 	result = result.replace(
 		/(?:^|\n)([ \t]*)import\s+([\w$]+)\s*,\s*\*\s*as\s+([\w$]+)\s+from\s*(['"][^'"]+['"])[ \t]*;?/g,
 		(_match, indent, defaultName, nsName, mod) => {
-			return `\n${indent}${cjsDecl(nsName)} ${nsName} = require(${mod});\n${indent}${nsInterop(nsName)}\n${indent}${cjsDecl(defaultName)} ${defaultName} = ${nsName}.default || ${nsName};`;
+			return `\n${indent}${cjsDecl(nsName)} ${nsName} = ${nsRequire(mod)};\n${indent}${nsInterop(nsName)}\n${indent}${cjsDecl(defaultName)} ${defaultName} = "default" in ${nsName} ? ${nsName}.default : ${nsName};`;
 		}
 	);
 
@@ -916,7 +923,7 @@ export function transformEsmToCjs(source: string): string {
 	// default-only or CJS module must still expose `.default` (#182).
 	result = result.replace(
 		/(?:^|\n)([ \t]*)import\s*\*\s*as\s+([\w$]+)\s+from\s*(['"][^'"]+['"])[ \t]*;?/g,
-		(_match, indent, name, mod) => `\n${indent}${cjsDecl(name)} ${name} = require(${mod});\n${indent}${nsInterop(name)}`
+		(_match, indent, name, mod) => `\n${indent}${cjsDecl(name)} ${name} = ${nsRequire(mod)};\n${indent}${nsInterop(name)}`
 	);
 
 	// import X from 'mod' (default import)
