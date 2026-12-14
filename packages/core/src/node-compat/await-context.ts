@@ -90,3 +90,84 @@ export function instrumentAwaits(source: string): string {
 	}
 	return out + source.slice(at);
 }
+
+/**
+ * Does this ESM source use top-level await (#183), and what does it statically
+ * import? Parsed as an ES module and walked: an `await` (or `for await`) at
+ * function depth 0 is top-level — inside a function (including a class static
+ * block) it is not. Static import/export-from specifiers are collected so the
+ * caller can resolve and recursively check them; a dynamic import() is not
+ * static and does not taint its importer. Returns null when the source does not
+ * parse as an ES module (the caller then treats the module as clean).
+ */
+export type EsmTlaScan = { hasTla: boolean; imports: string[] };
+
+export function scanEsmTla(source: string): EsmTlaScan | null {
+	type ScanNode = { type: string; [key: string]: unknown };
+	let program: unknown;
+	try {
+		program = parse(source, {
+			ecmaVersion: 'latest',
+			sourceType: 'module',
+			allowHashBang: true,
+			allowImportExportEverywhere: true,
+		});
+	} catch {
+		return null;
+	}
+	const imports: string[] = [];
+	let hasTla = false;
+	const walk = (node: unknown, depth: number): void => {
+		if (!node || typeof node !== 'object') return;
+		const n = node as ScanNode;
+		switch (n.type) {
+			case 'FunctionDeclaration':
+			case 'FunctionExpression':
+			case 'ArrowFunctionExpression':
+			case 'StaticBlock':
+				// The body evaluates at its own depth: an await inside is not top-level.
+				walk(n.body, depth + 1);
+				return;
+			case 'AwaitExpression':
+				if (depth === 0) hasTla = true;
+				break;
+			case 'ForOfStatement':
+				// `for await (... of ...)` suspends too — but only at the top level: inside an
+				// async function it is ordinary code, and flagging it would taint the module.
+				if (depth === 0 && n.await === true) hasTla = true;
+				break;
+			case 'ImportDeclaration':
+			case 'ExportAllDeclaration': {
+				const src = n.source as { value?: unknown } | null;
+				if (src && typeof src.value === 'string') imports.push(src.value);
+				return;
+			}
+			case 'ExportNamedDeclaration': {
+				const src = n.source as { value?: unknown } | null;
+				if (src && typeof src.value === 'string') { imports.push(src.value); return; }
+				// `export <declaration>` carries no source: the declaration still evaluates at
+				// the top level, so `export const x = await …` is top-level await.
+				if (n.declaration) walk(n.declaration, depth);
+				return;
+			}
+			case 'ImportExpression':
+				// Dynamic import(): not a static edge (its specifier is never awaited as a
+				// dependency), but its argument can suspend — `import(await …)` — so the
+				// generic walk below descends into it.
+				break;
+			default:
+				break;
+		}
+		for (const key of Object.keys(n)) {
+			if (key === 'type' || key === 'start' || key === 'end' || key === 'loc' || key === 'range') continue;
+			const value = n[key];
+			if (Array.isArray(value)) {
+				for (const child of value) walk(child, depth);
+			} else {
+				walk(value, depth);
+			}
+		}
+	};
+	walk(program, 0);
+	return { hasTla, imports };
+}
