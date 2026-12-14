@@ -71,8 +71,7 @@ browser info        # backend: Chromium on Lifo's Browser service (box "my-api")
   Outside a cloud box, get an endpoint from code: `(await LifoServices.connect({ token })).browserSession('my-box')`
   returns `{ wsEndpoint, screencastUrl }` (the URL is good for 5 minutes to connect).
 - **Your own Chromium.** Set `BROWSER_WS_ENDPOINT` to the browser-level CDP WebSocket for
-  a running Chromium, such as a local Chrome with remote debugging enabled or a
-  [Cloudbrowser hosted Chrome desktop](https://cloudbrowser.tv/virtual-browser#virtual-browser-automation).
+  a running Chromium instance, such as a local Chrome with remote debugging enabled.
   Use a dedicated test browser with one prepared tab, then run `browser info` to check for
   `Chromium over CDP (BROWSER_WS_ENDPOINT)` and `browser title` to confirm the page. Lifo
   uses the first page returned by CDP, or creates a blank page if there are none. The
