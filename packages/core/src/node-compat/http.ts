@@ -89,6 +89,7 @@ class IncomingMessage extends EventEmitter {
   complete = false;
   aborted = false;
   destroyed = false;
+  /** As in Node: true until 'end'. on-finished reads `complete && !readable` as consumed. */
   readable = true;
   // Socket stub (an EventEmitter) that Vite/Connect/Express middleware expects.
   socket: SocketStub;
@@ -128,6 +129,9 @@ class IncomingMessage extends EventEmitter {
 
   // Stream-like methods that middleware may call
   resume(): this {
+    // Node starts the flow on resume() even with no 'data' listener (the body is
+    // then discarded); a late resume() must still hand the held body over (#181).
+    this._startFlow();
     return this;
   }
 
@@ -151,19 +155,133 @@ class IncomingMessage extends EventEmitter {
 
   emit(event: string, ...args: unknown[]): boolean {
     if (event === 'data') this._received.push(args[0] as Uint8Array | string);
+    if (event === 'end') { this._endEmitted = true; this.readable = false; }
     return super.emit(event, ...args);
+  }
+
+  // --- Body delivery: held until a consumer starts the flow (#181) ---
+  //
+  // The server hands the whole request body over at once. It used to be emitted
+  // in a microtask after 'request' whether or not anyone was listening, so every
+  // consumer that started after even a single await — `for await`, `on('data')`,
+  // `Readable.toWeb(req)`, `new Request(url, { body: req })` — found an empty
+  // body, and a late `on('data')` never saw 'end' either. The body is held here
+  // instead and delivered when a consumer starts the flow: attaching a 'data'
+  // listener, resume(), pipe(), async iteration or read().
+
+  /** Body chunks the source has handed over but the flow has not started yet. */
+  private _pending: (Uint8Array | string)[] = [];
+  /** The source has handed over the whole body (via _holdBody, server requests). */
+  private _sourceEnded = false;
+  /** A consumer has started the flow. */
+  private _flowStarted = false;
+  /** The held body has been delivered (as 'data' events, or buffered for read()). */
+  private _bodyDelivered = false;
+  /** Paused mode: a 'readable' listener attached (or read() called) before the flow started. */
+  private _pausedMode = false;
+  /** Chunks buffered for read() in paused mode. */
+  private _readBuf: (Uint8Array | string)[] = [];
+  /** 'end' has been emitted. */
+  private _endEmitted = false;
+
+  /** The server hands over the request body: hold it until a consumer starts the flow. */
+  _holdBody(chunk: Uint8Array | string | null): void {
+    if (chunk !== null) this._pending.push(chunk);
+    this._sourceEnded = true;
+    // As in Node, `complete` means the message has arrived, not that anyone has read it.
+    this.complete = true;
+    // A consumer that already started the flow has a delivery microtask pending
+    // (_startFlow always schedules one), so there is nothing else to do here.
+  }
+
+  /** The response is done: as Node does, discard a body nobody started reading, so 'end' fires. */
+  _dumpUnread(): void {
+    if (!this._flowStarted) this.resume();
+  }
+
+  private _startFlow(): void {
+    if (this._flowStarted) return;
+    this._flowStarted = true;
+    queueMicrotask(() => this._deliverBody());
+  }
+
+  private _deliverBody(): void {
+    // Only a held body (server requests) is delivered here. Client responses go
+    // straight out through _deliver() and must not get a second 'end' or complete.
+    if (this._bodyDelivered || !this._sourceEnded) return;
+    this._bodyDelivered = true;
+    const encoding = this._encoding as BufferEncoding | null;
+    const chunks = encoding
+      ? this._pending.map((c) => (typeof c === 'string' ? c : Buffer.from(c).toString(encoding)))
+      : this._pending;
+    this._pending = [];
+    if (this._pausedMode) {
+      // Paused mode ('readable' listener / read()): buffer for read(), as in Node.
+      // 'end' follows only once read() has drained the buffer.
+      this._readBuf.push(...chunks);
+      this.emit('readable');
+      return;
+    }
+    for (const chunk of chunks) this.emit('data', chunk);
+    this._emitEnd();
+  }
+
+  private _emitEnd(): void {
+    if (this._endEmitted) return;
+    this.emit('end');
+  }
+
+  /**
+   * Node's Readable#read() in paused mode: the next buffered chunk, or null when
+   * none is available yet. Once the source has ended and the buffer is drained,
+   * 'end' follows — as in Node, after read() returns null.
+   */
+  read(): (Uint8Array | string) | null {
+    if (!this._flowStarted) {
+      // read() implies paused mode: hold the body for reading instead of emitting 'data'.
+      this._pausedMode = true;
+      this._startFlow();
+    }
+    const chunk = this._readBuf.shift() ?? null;
+    // As in Node, 'end' follows the read that drains the buffer, not only a read returning null.
+    if (this._readBuf.length === 0 && this._bodyDelivered) queueMicrotask(() => this._emitEnd());
+    return chunk;
+  }
+
+  override on(event: string, listener: (...args: unknown[]) => void): this {
+    // A 'readable' listener puts the message in paused mode (as in Node) — but only
+    // before the flow starts; a stream already flowing stays flowing. Attaching a
+    // 'data' listener starts the flow, so a late subscription still gets the body.
+    if (event === 'readable' && !this._flowStarted) {
+      this._pausedMode = true;
+      this._startFlow();
+    }
+    const r = super.on(event, listener);
+    if (event === 'data') this._startFlow();
+    return r;
+  }
+
+  override prependListener(event: string, listener: (...args: unknown[]) => void): this {
+    if (event === 'readable' && !this._flowStarted) {
+      this._pausedMode = true;
+      this._startFlow();
+    }
+    const r = super.prependListener(event, listener);
+    if (event === 'data') this._startFlow();
+    return r;
   }
 
   /**
    * Readable#pipe: write the body into `dest` and end it (unless `{ end: false }`). Proxies
    * stream the request into the upstream request with it (http-proxy, in Vite's `server.proxy`:
-   * `req.pipe(proxyReq)`). Middleware often awaits before piping, by which time the body (emitted
-   * a microtask after 'request') has gone by, so what was already emitted is written first.
+   * `req.pipe(proxyReq)`). Piping late is safe either way: the body is held until the flow
+   * starts (#181), and anything already emitted — another consumer drained it first — is
+   * replayed from `_received`.
    */
   pipe<T extends { write(chunk: Uint8Array | string): unknown; end(): unknown; emit?(event: string, ...args: unknown[]): unknown }>(dest: T, opts: { end?: boolean } = {}): T {
     for (const chunk of this._received) dest.write(chunk);
     const end = opts.end !== false;
-    if (this.complete) {
+    if (this._endEmitted) {
       if (end) dest.end();
     } else {
       this.on('data', (chunk: unknown) => dest.write(chunk as Uint8Array | string));
@@ -176,19 +294,19 @@ class IncomingMessage extends EventEmitter {
   // Node's IncomingMessage is a Readable, so it's async-iterable — servers read
   // the request body with `for await (const chunk of req)` or pass `req` as a
   // fetch/undici Request body. Bridge our EventEmitter 'data'/'end' events to an
-  // async iterator (the body is emitted in a microtask AFTER the request handler
-  // runs, so listeners attached here on first next() are always in place).
+  // async iterator: attaching 'data' starts the flow, so iterating at any point —
+  // however late after the handler started (#181) — still gets the whole body.
   async *[Symbol.asyncIterator](): AsyncGenerator<Uint8Array | string> {
     const queue: (Uint8Array | string)[] = [];
     let ended = false;
     let notify: (() => void) | null = null;
     const wake = () => { if (notify) { const n = notify; notify = null; n(); } };
-    this.on('data', (c: Uint8Array | string) => { queue.push(c); wake(); });
+    this.on('data', (c: unknown) => { queue.push(c as Uint8Array | string); wake(); });
     this.on('end', () => { ended = true; wake(); });
     this.on('error', () => { ended = true; wake(); });
     while (true) {
       while (queue.length) yield queue.shift() as Uint8Array | string;
-      if (ended || this.complete) return;
+      if (ended || this._endEmitted) return;
       await new Promise<void>((resolve) => { notify = resolve; });
     }
   }
@@ -676,20 +794,19 @@ class Server extends EventEmitter {
       const res = new ServerResponse(vRes);
       // Attach the done promise to vRes so consumers (tunnel, curl) can await async middleware
       (vRes as VirtualResponseWithDone)._donePromise = res._donePromise;
+      res.on('finish', () => req._dumpUnread());
       this.emit('request', req, res);
 
-      // Emit body data + end so middleware that reads the request body works.
+      // Hand the body over, HELD until a consumer starts the flow (#181): emitting
+      // it in a microtask here lost it to every reader that started after an await.
       // Emit a Buffer, not a string: body parsers (raw-body → body-parser →
       // express.json) run the chunk through iconv-lite, which requires a
       // Buffer/ArrayBufferView, and size checks compare byte length.
-      queueMicrotask(() => {
-        if (vReq.body != null && vReq.body !== '') {
-          const chunk = typeof vReq.body === 'string' ? Buffer.from(vReq.body) : vReq.body;
-          req.emit('data', chunk);
-        }
-        req.complete = true;
-        req.emit('end');
-      });
+      req._holdBody(
+        vReq.body != null && vReq.body !== ''
+          ? (typeof vReq.body === 'string' ? Buffer.from(vReq.body) : vReq.body)
+          : null,
+      );
     };
     // A request runs on behalf of this server's program, whoever sent it (host-rejections.ts).
     this.portRegistry.set(port, bindToRun(handler));
