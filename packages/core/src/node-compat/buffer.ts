@@ -231,6 +231,41 @@ export class Buffer extends Uint8Array {
     return bytes.length;
   }
 
+  // Legacy, undocumented Node Buffer methods. Not in modern Node's docs, but
+  // busboy 1.x and similar consumers call them (lifo-sh/lifo#186). Thin
+  // delegations to toString/write, which already normalize these encodings.
+  latin1Slice(start?: number, end?: number): string {
+    return this.toString('latin1', start, end);
+  }
+
+  utf8Slice(start?: number, end?: number): string {
+    return this.toString('utf8', start, end);
+  }
+
+  asciiSlice(start?: number, end?: number): string {
+    return this.toString('ascii', start, end);
+  }
+
+  hexSlice(start?: number, end?: number): string {
+    return this.toString('hex', start, end);
+  }
+
+  base64Slice(start?: number, end?: number): string {
+    return this.toString('base64', start, end);
+  }
+
+  ucs2Slice(start?: number, end?: number): string {
+    return this.toString('utf16le', start, end);
+  }
+
+  latin1Write(str: string, offset?: number, length?: number): number {
+    return this.write(str, offset, length, 'latin1');
+  }
+
+  utf8Write(str: string, offset?: number, length?: number): number {
+    return this.write(str, offset, length, 'utf8');
+  }
+
   toJSON(): { type: 'Buffer'; data: number[] } {
     return { type: 'Buffer', data: Array.from(this) };
   }

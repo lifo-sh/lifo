@@ -127,3 +127,91 @@ describe('Buffer', () => {
     expect(sliced.toString()).toBe('el');
   });
 });
+
+describe('legacy *Slice and *Write methods (lifo-sh/lifo#186)', () => {
+  it('latin1Slice decodes bytes >=0x80 as latin1', () => {
+    const buf = Buffer.from([0x41, 0xe9, 0xfc]); // A é ü in latin1
+    expect(buf.latin1Slice()).toBe('Aéü');
+    expect(buf.latin1Slice(0, buf.length)).toBe('Aéü');
+    expect(buf.latin1Slice(1, 2)).toBe('é');
+  });
+
+  it('utf8Slice decodes multibyte UTF-8', () => {
+    const buf = Buffer.from('a@b.co é');
+    expect(buf.utf8Slice()).toBe('a@b.co é');
+    expect(buf.utf8Slice(0, 6)).toBe('a@b.co');
+  });
+
+  it('asciiSlice masks the high bit', () => {
+    const buf = Buffer.from([0xc1, 0x41]);
+    expect(buf.asciiSlice()).toBe('AA');
+    expect(buf.asciiSlice(0, 1)).toBe('A');
+  });
+
+  it('hexSlice decodes as hex', () => {
+    const buf = Buffer.from('hello');
+    expect(buf.hexSlice()).toBe('68656c6c6f');
+    expect(buf.hexSlice(0, 2)).toBe('6865');
+  });
+
+  it('base64Slice decodes as base64', () => {
+    const buf = Buffer.from('hello');
+    expect(buf.base64Slice()).toBe('aGVsbG8=');
+    expect(buf.base64Slice(0, 3)).toBe('aGVs');
+  });
+
+  it('ucs2Slice decodes UTF-16LE, surrogate pairs and all', () => {
+    const buf = Buffer.from('A\u{1f600}z', 'utf16le');
+    expect(buf.ucs2Slice()).toBe('A\u{1f600}z');
+    expect(buf.ucs2Slice(0, 2)).toBe('A');
+  });
+
+  it('latin1Write writes bytes at offset and returns the byte count', () => {
+    const buf = Buffer.alloc(10);
+    expect(buf.latin1Write('café', 2)).toBe(4); // é is one byte in latin1
+    expect(buf.toString('hex')).toBe('0000636166e900000000');
+    expect(buf.latin1Write('x', 0, 1)).toBe(1);
+  });
+
+  it('latin1Write with no offset defaults to 0', () => {
+    const buf = Buffer.alloc(4);
+    expect(buf.latin1Write('hi')).toBe(2);
+    expect(buf.toString('latin1')).toBe('hi\u0000\u0000');
+  });
+
+  it('utf8Write returns the byte count, not the char count', () => {
+    const buf = Buffer.alloc(8);
+    expect(buf.utf8Write('é', 0)).toBe(2);
+    expect(buf[0]).toBe(0xc3);
+    expect(buf[1]).toBe(0xa9);
+  });
+
+  it('utf8Write respects the optional length cap, mid-character like write', () => {
+    const buf = Buffer.alloc(8);
+    expect(buf.utf8Write('é', 0, 1)).toBe(0); // cap splits the 2-byte é; Node writes nothing
+    expect(buf[0]).toBe(0);
+    expect(buf.utf8Write('aé', 0, 3)).toBe(3); // a + é fits exactly
+    expect(buf.utf8Write('aé', 0, 2)).toBe(1); // cap stops after the a
+  });
+
+  it('slice methods match toString for the same arguments', () => {
+    const buf = Buffer.from('a@b.co héllo');
+    expect(buf.utf8Slice(0, 6)).toBe(buf.toString('utf8', 0, 6));
+    expect(buf.latin1Slice()).toBe(buf.toString('latin1'));
+    expect(buf.ucs2Slice(0, 4)).toBe(buf.toString('utf16le', 0, 4));
+    expect(buf.hexSlice(2, 5)).toBe(buf.toString('hex', 2, 5));
+    expect(buf.asciiSlice()).toBe(buf.toString('ascii'));
+    expect(buf.base64Slice()).toBe(buf.toString('base64'));
+  });
+
+  it('require("buffer").Buffer has the same methods', async () => {
+    const { createModuleMap } = await import('../../src/node-compat/index.js');
+    const { VFS } = await import('../../src/kernel/vfs/index.js');
+    const out = { write() {} };
+    const map = createModuleMap({ vfs: new VFS(), cwd: '/', env: {}, stdout: out, stderr: out, argv: [] } as never);
+    const mod = map.buffer() as { Buffer: typeof Buffer };
+    const buf = mod.Buffer.from('a@b.co');
+    expect(buf.latin1Slice(0, buf.length)).toBe('a@b.co');
+    expect(buf.utf8Write('é', 0)).toBe(2);
+  });
+});
