@@ -89,6 +89,7 @@ class IncomingMessage extends EventEmitter {
   complete = false;
   aborted = false;
   destroyed = false;
+  /** As in Node: true until 'end'. on-finished reads `complete && !readable` as consumed. */
   readable = true;
   // Socket stub (an EventEmitter) that Vite/Connect/Express middleware expects.
   socket: SocketStub;
@@ -154,6 +155,7 @@ class IncomingMessage extends EventEmitter {
 
   emit(event: string, ...args: unknown[]): boolean {
     if (event === 'data') this._received.push(args[0] as Uint8Array | string);
+    if (event === 'end') { this._endEmitted = true; this.readable = false; }
     return super.emit(event, ...args);
   }
 
@@ -186,8 +188,15 @@ class IncomingMessage extends EventEmitter {
   _holdBody(chunk: Uint8Array | string | null): void {
     if (chunk !== null) this._pending.push(chunk);
     this._sourceEnded = true;
+    // As in Node, `complete` means the message has arrived, not that anyone has read it.
+    this.complete = true;
     // A consumer that already started the flow has a delivery microtask pending
     // (_startFlow always schedules one), so there is nothing else to do here.
+  }
+
+  /** The response is done: as Node does, discard a body nobody started reading, so 'end' fires. */
+  _dumpUnread(): void {
+    if (!this._flowStarted) this.resume();
   }
 
   private _startFlow(): void {
@@ -201,9 +210,11 @@ class IncomingMessage extends EventEmitter {
     // straight out through _deliver() and must not get a second 'end' or complete.
     if (this._bodyDelivered || !this._sourceEnded) return;
     this._bodyDelivered = true;
-    const chunks = this._pending;
+    const encoding = this._encoding as BufferEncoding | null;
+    const chunks = encoding
+      ? this._pending.map((c) => (typeof c === 'string' ? c : Buffer.from(c).toString(encoding)))
+      : this._pending;
     this._pending = [];
-    this.complete = true;
     if (this._pausedMode) {
       // Paused mode ('readable' listener / read()): buffer for read(), as in Node.
       // 'end' follows only once read() has drained the buffer.
@@ -217,7 +228,6 @@ class IncomingMessage extends EventEmitter {
 
   private _emitEnd(): void {
     if (this._endEmitted) return;
-    this._endEmitted = true;
     this.emit('end');
   }
 
@@ -232,9 +242,10 @@ class IncomingMessage extends EventEmitter {
       this._pausedMode = true;
       this._startFlow();
     }
-    if (this._readBuf.length > 0) return this._readBuf.shift() as Uint8Array | string;
-    if (this._bodyDelivered && this._sourceEnded) queueMicrotask(() => this._emitEnd());
-    return null;
+    const chunk = this._readBuf.shift() ?? null;
+    // As in Node, 'end' follows the read that drains the buffer, not only a read returning null.
+    if (this._readBuf.length === 0 && this._bodyDelivered) queueMicrotask(() => this._emitEnd());
+    return chunk;
   }
 
   override on(event: string, listener: (...args: unknown[]) => void): this {
@@ -270,7 +281,7 @@ class IncomingMessage extends EventEmitter {
   pipe<T extends { write(chunk: Uint8Array | string): unknown; end(): unknown; emit?(event: string, ...args: unknown[]): unknown }>(dest: T, opts: { end?: boolean } = {}): T {
     for (const chunk of this._received) dest.write(chunk);
     const end = opts.end !== false;
-    if (this.complete) {
+    if (this._endEmitted) {
       if (end) dest.end();
     } else {
       this.on('data', (chunk: unknown) => dest.write(chunk as Uint8Array | string));
@@ -295,7 +306,7 @@ class IncomingMessage extends EventEmitter {
     this.on('error', () => { ended = true; wake(); });
     while (true) {
       while (queue.length) yield queue.shift() as Uint8Array | string;
-      if (ended || this.complete) return;
+      if (ended || this._endEmitted) return;
       await new Promise<void>((resolve) => { notify = resolve; });
     }
   }
@@ -783,6 +794,7 @@ class Server extends EventEmitter {
       const res = new ServerResponse(vRes);
       // Attach the done promise to vRes so consumers (tunnel, curl) can await async middleware
       (vRes as VirtualResponseWithDone)._donePromise = res._donePromise;
+      res.on('finish', () => req._dumpUnread());
       this.emit('request', req, res);
 
       // Hand the body over, HELD until a consumer starts the flow (#181): emitting

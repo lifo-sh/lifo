@@ -100,4 +100,55 @@ describe('http compat — the request body survives a late reader (#181)', () =>
     }).listen(5306);
     expect(await post(portRegistry, 5306)).toBe('ok');
   });
+
+  it('is complete once the body has arrived, and readable until it is consumed', async () => {
+    // on-finished (body-parser) treats complete && !readable as "already parsed".
+    const { portRegistry, http } = setup();
+    http.createServer(async (req: any, res: any) => {
+      await null;
+      const before = `${req.complete},${req.readable}`;
+      let body = '';
+      req.on('data', (c: Uint8Array) => (body += new TextDecoder().decode(c)));
+      req.on('end', () => res.end(`${before},${req.readable},${body}`));
+    }).listen(5307);
+    expect(await post(portRegistry, 5307)).toBe('true,true,false,hello');
+  });
+
+  it("a 'readable' handler that reads one chunk per event still gets 'end'", async () => {
+    const { portRegistry, http } = setup();
+    http.createServer((req: any, res: any) => {
+      let body = '';
+      req.on('readable', () => {
+        const chunk = req.read();
+        if (chunk !== null) body += new TextDecoder().decode(chunk);
+      });
+      req.on('end', () => res.end('got:' + body));
+    }).listen(5308);
+    expect(await post(portRegistry, 5308)).toBe('got:hello');
+  });
+
+  it('setEncoding() applies to a body read late', async () => {
+    const { portRegistry, http } = setup();
+    http.createServer(async (req: any, res: any) => {
+      await null;
+      req.setEncoding('utf8');
+      const kinds: string[] = [];
+      for await (const chunk of req) kinds.push(typeof chunk + ':' + chunk);
+      res.end(kinds.join());
+    }).listen(5309);
+    expect(await post(portRegistry, 5309)).toBe('string:hello');
+  });
+
+  it("emits 'end' when the response finishes without the body having been read", async () => {
+    // Node discards an unconsumed body once the response is done.
+    const { portRegistry, http } = setup();
+    let ended = false;
+    http.createServer((req: any, res: any) => {
+      req.on('end', () => (ended = true));
+      res.end('ok');
+    }).listen(5310);
+    await post(portRegistry, 5310);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(ended).toBe(true);
+  });
 });
