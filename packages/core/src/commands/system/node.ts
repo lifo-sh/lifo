@@ -1138,6 +1138,8 @@ function createNodeRun(
 		let source: string;
 		let filename: string;
 		let scriptArgs: string[];
+		// process.argv[1]: the script's path as given, while `filename` is its real path.
+		let argvPath = '';
 
 		// -e / --eval runs code; -p / --print (also -pe) runs it and prints its value at the end.
 		let evalFlags = 0;
@@ -1169,7 +1171,10 @@ function createNodeRun(
 				}
 				throw e;
 			}
-			filename = scriptPath;
+			// As in Node, a symlinked entry loads from its real path, so its relative
+			// requires start there (#184).
+			argvPath = scriptPath;
+			try { filename = ctx.vfs.realpath(scriptPath); } catch { filename = scriptPath; }
 			scriptArgs = ctx.args.slice(1);
 			// TypeScript and JSX entries (node 22.18+ strips types; bun runs .tsx/.jsx too).
 			if (needsTypeScript(filename) && !(await loadTypeScript())) {
@@ -1405,7 +1410,7 @@ function createNodeRun(
 			stdout: runStdout,
 			stderr: runStderr,
 			// Code from -e/-p has no script path in argv, as in Node.
-			argv: filename === '[eval]' ? scriptArgs : [filename, ...scriptArgs],
+			argv: filename === '[eval]' ? scriptArgs : [argvPath, ...scriptArgs],
 			filename,
 			dirname: dir,
 			signal: ctx.signal,
@@ -1916,7 +1921,27 @@ function createNodeRun(
 			);
 		};
 
+		/**
+		 * Resolve a specifier to a real path. Like Node's default resolution (no
+		 * --preserve-symlinks), every symlink is followed to its real path, so the
+		 * module cache keys on one identity per real file (requiring via a link and via
+		 * the real path load once) and relative requires inside the module base on the
+		 * real directory (Next.js standalone output links packages under
+		 * .next/node_modules; issue #184). realpath throws ENOENT for paths that do not
+		 * exist (resolution should only yield existing paths, but provider-backed mounts
+		 * and races make the guard cheap), and falls back to the unresolved path.
+		 */
 		function resolveVfsModule(name: string, fromDir: string): { path: string } | null {
+			const resolved = resolveVfsModuleImpl(name, fromDir);
+			if (!resolved) return null;
+			try {
+				return { path: ctx.vfs.realpath(resolved.path) };
+			} catch {
+				return resolved;
+			}
+		}
+
+		function resolveVfsModuleImpl(name: string, fromDir: string): { path: string } | null {
 			const absPath = resolve(fromDir, name);
 
 			// Try exact path
@@ -2170,7 +2195,7 @@ function createNodeRun(
 
 			// 3. Default to index.js
 			const indexPath = join(pkgDir, 'index.js');
-			if (ctx.vfs.exists(indexPath)) return { path: indexPath };
+			if (ctx.vfs.exists(indexPath)) return resolveVfsModule('./index.js', pkgDir);
 
 			return null;
 		}
