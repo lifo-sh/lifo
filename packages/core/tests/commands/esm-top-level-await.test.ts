@@ -7,7 +7,7 @@
  * tests pin: the verbatim repro, dynamic import(), transitive graphs, default +
  * named exports, downstream use of the awaited value, CJS require() staying a
  * clear error (never a silent promise), and the entry-file regression guard.
- * Review round 2 pinned the scanner regressions: exported declarations with TLA,
+ * They also pin the scanner: exported declarations with TLA,
  * for-await nested in async functions, import(await ...), and orphaned rejections
  * from caught CJS requires.
  */
@@ -132,7 +132,7 @@ describe('ESM top-level await in imported modules', () => {
 
   it('exported declarations with top-level await are scanned (export const/let x = await ...)', async () => {
     // `export <declaration>` carries no source; the declaration still evaluates at
-    // the top level, so the scanner must walk it (review round 2, defect A).
+    // the top level, so the scanner must walk it.
     // (The destructuring form, `export const { a } = await ...`, is blocked by a
     // pre-existing transformEsmToCjs gap — it fails without TLA too — not the scan.)
     vfs.writeFile('/tmp/mod.mjs', 'export const x = await Promise.resolve(1);\nexport let z = await Promise.resolve(3);\n');
@@ -145,7 +145,7 @@ describe('ESM top-level await in imported modules', () => {
 
   it('for await inside an async function is not top-level await (CJS require works)', async () => {
     // `for await` at function depth > 0 is ordinary code: flagging it tainted the
-    // module and broke CJS require() of stream-consuming code (defect B).
+    // module and broke CJS require() of stream-consuming code.
     vfs.writeFile('/tmp/mod.mjs', 'async function consume(xs) { let n = 0; for await (const x of xs) { n += x; } return n; }\nexport { consume };\n');
     vfs.writeFile('/tmp/main.cjs', "const m = require('./mod.mjs');\nconsole.log('typeof', typeof m.consume);\nconsole.log('callable', m.consume([1, 2, 3]) instanceof Promise);\n");
     const { code, ctx } = await runNode(vfs, ['/tmp/main.cjs']);
@@ -156,8 +156,8 @@ describe('ESM top-level await in imported modules', () => {
 
   it('scans await inside a dynamic import() argument (import(await ...))', () => {
     // End-to-end this shape is unreachable — the dynamic-import rewrite wraps the
-    // argument in a non-async callback — so the scanner itself is pinned here
-    // (defect C): `import(await ...)` is top-level await even though the specifier
+    // argument in a non-async callback — so the scanner itself is pinned here:
+    // `import(await ...)` is top-level await even though the specifier
     // is not a static edge, while a plain import() is not.
     expect(scanEsmTla('const m = import(await Promise.resolve("./mod.mjs"));\n')?.hasTla).toBe(true);
     expect(scanEsmTla('const m = import("./mod.mjs");\n')?.hasTla).toBe(false);
@@ -166,7 +166,7 @@ describe('ESM top-level await in imported modules', () => {
   it('caught CJS require() of a rejecting top-level-await module leaves no orphaned rejection', async () => {
     // require() throws ERR_REQUIRE_ASYNC_MODULE; a caught throw must not leave the
     // module's evaluation promise rejecting unobserved once the entry has carried
-    // on — no [unhandledRejection] noise, clean exit (defect D).
+    // on — no [unhandledRejection] noise, clean exit.
     vfs.writeFile('/tmp/mod.mjs', 'await Promise.reject(new Error("boom-d"));\nexport const v = 1;\n');
     vfs.writeFile('/tmp/main.cjs', "try { require('./mod.mjs'); } catch (e) { console.log('caught', e.code); }\nconsole.log('entry-continued');\n");
     const { code, ctx } = await runNode(vfs, ['/tmp/main.cjs']);
