@@ -174,4 +174,60 @@ describe('ESM top-level await in imported modules', () => {
     expect(ctx.stdout.text).toBe('caught ERR_REQUIRE_ASYNC_MODULE\nentry-continued\n');
     expect(ctx.stderr.text).toBe('');
   });
+
+  const SLOW = 'await new Promise((r) => setTimeout(r, 20));\nexport const v = "done";\n';
+
+  async function run(main: string, files: Record<string, string>) {
+    for (const [name, source] of Object.entries(files)) vfs.writeFile('/tmp/' + name, source);
+    vfs.writeFile('/tmp/main.mjs', main);
+    const { code, ctx } = await runNode(vfs, ['/tmp/main.mjs']);
+    return { code, stdout: ctx.stdout.text, stderr: ctx.stderr.text };
+  }
+
+  it('a second import() of a module still evaluating waits for it', async () => {
+    const { stdout } = await run(
+      "const p = import('./slow.mjs');\nconst q = await import('./slow.mjs');\nconsole.log(q.v, (await p).v);\n",
+      { 'slow.mjs': SLOW },
+    );
+    expect(stdout).toBe('done done\n');
+  });
+
+  it('parallel imports sharing a top-level-await dependency both wait for it', async () => {
+    const { stdout } = await run(
+      "const [a, b] = await Promise.all([import('./a.mjs'), import('./b.mjs')]);\nconsole.log(a.x, b.x);\n",
+      {
+        'slow.mjs': SLOW,
+        'a.mjs': "import { v } from './slow.mjs';\nexport const x = 'a:' + v;\n",
+        'b.mjs': "import { v } from './slow.mjs';\nexport const x = 'b:' + v;\n",
+      },
+    );
+    expect(stdout).toBe('a:done b:done\n');
+  });
+
+  it('importing a module that rejected rejects again', async () => {
+    const { stdout } = await run(
+      "for (let i = 0; i < 2; i++) {\n  try { await import('./bad.mjs'); console.log('resolved'); } catch { console.log('rejected'); }\n}\n",
+      { 'bad.mjs': "export const early = 1;\nawait null;\nthrow new Error('boom');\n" },
+    );
+    expect(stdout).toBe('rejected\nrejected\n');
+  });
+
+  it('evaluates earlier synchronous imports before a top-level-await one', async () => {
+    const { stdout } = await run(
+      "import './env.mjs';\nimport { url } from './db.mjs';\nconsole.log(url);\n",
+      {
+        'env.mjs': "globalThis.LIFO_183_URL = 'sqlite://x';\n",
+        'db.mjs': 'const u = globalThis.LIFO_183_URL;\nawait null;\nexport const url = String(u);\n',
+      },
+    );
+    expect(stdout).toBe('sqlite://x\n');
+  });
+
+  it('an unhandled rejection in a top-level-await dependency fails the run, not the host', async () => {
+    const { code, stderr } = await run("import './x.mjs';\nsetTimeout(() => console.log('survived'), 50);\n", {
+      'x.mjs': "await null;\nPromise.reject(new Error('loose'));\n",
+    });
+    expect(code).toBe(1);
+    expect(stderr).toContain('loose');
+  });
 });

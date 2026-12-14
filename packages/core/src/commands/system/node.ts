@@ -2199,17 +2199,37 @@ function createNodeRun(
 		// A circular tainted graph does not deadlock: a module whose evaluation is already
 		// in flight (an ancestor) is not awaited again, and the body sees its partial
 		// exports — the same compromise a CommonJS cycle makes.
-		type TaintInfo = { tainted: boolean; taintedDeps: string[] };
-		const NO_TLA: TaintInfo = { tainted: false, taintedDeps: [] };
+		// `deps` are the static imports in source order; path is null for builtins and JSON.
+		type TaintInfo = { tainted: boolean; deps: { spec: string; path: string | null }[] };
+		const NO_TLA: TaintInfo = { tainted: false, deps: [] };
 		const taintMemo = new Map<string, TaintInfo>();
 		// path -> the evaluation promise executeModule() returned for a tainted module.
 		const tlaPendingPromises = new Map<string, Promise<unknown>>();
 		// The exact promise objects tainted modules return: require() that gets one back
 		// turns it into ERR_REQUIRE_ASYNC_MODULE instead of leaking the promise.
 		const tlaPromiseTags = new WeakSet<object>();
-		// Paths whose async evaluation is in flight (prologue or body suspended mid-await):
-		// an ancestor in the set is not awaited again (the cycle guard).
-		const tlaEvaluating = new Set<string>();
+		// module -> the dependency its prologue is awaiting right now. Awaiting a module
+		// that is (directly or not) waiting on us would deadlock: that is the cycle guard.
+		// Being merely in flight is not: a parallel import() must still wait for it.
+		const tlaWaitingOn = new Map<string, string>();
+		function waitsOn(from: string, target: string): boolean {
+			let current: string | undefined = from;
+			for (let i = 0; current !== undefined && i <= tlaWaitingOn.size; i++) {
+				if (current === target) return true;
+				current = tlaWaitingOn.get(current);
+			}
+			return false;
+		}
+
+		/** What import() calls: a top-level-await module still evaluating, or failed, is not
+		 * complete in moduleCache, so hand back its evaluation promise instead. */
+		function dynamicRequire(load: (name: string) => unknown, fromFile: string) {
+			return (name: string): unknown => {
+				const path = typeof name === 'string' ? resolveStaticImportPath(name, fromFile) : null;
+				const pending = path && moduleCache.has(path) ? tlaPendingPromises.get(path) : undefined;
+				return pending ?? load(name);
+			};
+		}
 
 		function requireAsyncModuleError(name: string, fromFile: string): Error {
 			const err = new Error(
@@ -2252,7 +2272,7 @@ function createNodeRun(
 		function computeTaint(modFilename: string, source?: string): TaintInfo {
 			const memo = taintMemo.get(modFilename);
 			if (memo) return memo;
-			const placeholder: TaintInfo = { tainted: false, taintedDeps: [] };
+			const placeholder: TaintInfo = { tainted: false, deps: [] };
 			taintMemo.set(modFilename, placeholder);
 			let result: TaintInfo = placeholder;
 			try {
@@ -2263,13 +2283,13 @@ function createNodeRun(
 				if (shouldTreatAsEsm(clean, modFilename, ctx.vfs) && /\b(?:import|export|await)\b/.test(clean)) {
 					const info = scanEsmTla(clean);
 					if (info) {
-						const taintedDeps: string[] = [];
-						for (const spec of info.imports) {
-							const depPath = resolveStaticImportPath(spec, modFilename);
-							if (!depPath) continue;
-							if (computeTaint(depPath).tainted) taintedDeps.push(depPath);
-						}
-						result = { tainted: info.hasTla || taintedDeps.length > 0, taintedDeps };
+						let tainted = info.hasTla;
+						const deps = info.imports.map((spec) => {
+							const path = resolveStaticImportPath(spec, modFilename);
+							if (path && computeTaint(path).tainted) tainted = true;
+							return { spec, path };
+						});
+						result = { tainted, deps };
 					}
 				}
 			} catch { /* unreadable or unparseable: treat as clean; executing it surfaces the real error */ }
@@ -2278,22 +2298,27 @@ function createNodeRun(
 		}
 
 		/**
-		 * Await every tainted static dependency before a tainted module's body runs:
-		 * each is evaluated (if needed) and its promise awaited, so the body's require()
-		 * calls find complete exports in moduleCache. A dependency already being
-		 * evaluated is an ancestor in a cycle — skipped; the body sees its partial
-		 * exports, as with a CommonJS cycle.
+		 * Evaluate a tainted module's static dependencies before its body runs, in
+		 * source order: tainted ones are awaited, and synchronous ones that come before
+		 * them are loaded first, as ESM evaluation order requires. The body's require()
+		 * calls then find complete exports in moduleCache. A dependency that is waiting
+		 * on this module is a cycle: skipped, and the body sees its partial exports, as
+		 * with a CommonJS cycle.
 		 */
-		async function tlaAwaitDeps(deps: string[]): Promise<void> {
-			for (const dep of deps) {
-				if (tlaEvaluating.has(dep)) continue;
-				const existing = tlaPendingPromises.get(dep);
-				if (existing) { await existing; continue; }
-				if (moduleCache.has(dep)) continue;
-				let depSource: string;
-				try { depSource = ctx.vfs.readFileString(dep); } catch { continue; }
-				const result = executeModule(depSource, dep, dep);
-				if (result instanceof Promise) await result;
+		async function tlaAwaitDeps(self: string, deps: TaintInfo['deps'], load: (name: string) => unknown): Promise<void> {
+			let last = -1;
+			deps.forEach((d, i) => { if (d.path && computeTaint(d.path).tainted) last = i; });
+			for (const { spec, path } of deps.slice(0, last + 1)) {
+				if (!path || !computeTaint(path).tainted) { load(spec); continue; }
+				if (waitsOn(path, self)) continue;
+				tlaWaitingOn.set(self, path);
+				try {
+					const existing = tlaPendingPromises.get(path);
+					if (existing) await existing;
+					else if (!moduleCache.has(path)) await executeModule(ctx.vfs.readFileString(path), path, path);
+				} finally {
+					tlaWaitingOn.delete(self);
+				}
 			}
 		}
 
@@ -2593,7 +2618,7 @@ function createNodeRun(
 						nodeFetch, // fetch (CORS-proxied for known hosts)
 						runSetImmediate, runClearImmediate,
 						undefined, // define
-						modRequire, // __lifoDynamicRequire: the raw require import() uses (#183)
+						dynamicRequire(modRequire, modFilename), // __lifoDynamicRequire: what import() uses (#183)
 					);
 					return ret;
 				} catch (e) {
@@ -2644,14 +2669,12 @@ function createNodeRun(
 				// awaiting the same dependency waits on THIS evaluation.
 				const cacheKey = cacheAs ?? modFilename;
 				const pending = (async () => {
-					tlaEvaluating.add(cacheKey);
 					try {
-						await tlaAwaitDeps(tlaTaint.taintedDeps);
+						await tlaAwaitDeps(cacheKey, tlaTaint.deps, requireForModule);
 						await invokeModule();
 						finishModule();
 						return modModule.exports;
 					} finally {
-						tlaEvaluating.delete(cacheKey);
 						restoreGlobals();
 					}
 				})().catch((e: unknown) => {
@@ -2821,7 +2844,9 @@ function createNodeRun(
 			const fn = new Function('return ' + wrapped + `\n//# sourceURL=${filename}`)();
 			// A tainted entry (#183): its tainted static imports are evaluated and awaited
 			// before the body runs, so the body's require() calls find complete exports.
-			if (mainTaint.tainted) await tlaAwaitDeps(mainTaint.taintedDeps);
+			if (mainTaint.tainted) {
+				await runWithRejections(runRejections, () => tlaAwaitDeps(filename, mainTaint.deps, nodeRequire));
+			}
 			// Everything the program starts from here carries this run's context (host-rejections.ts).
 			const result = runWithRejections(runRejections, () => fn(
 				exports, entryRequire, module, filename, dir,
@@ -2835,7 +2860,7 @@ function createNodeRun(
 				nodeFetch, // fetch (CORS-proxied for known hosts)
 				runSetImmediate, runClearImmediate,
 				undefined, // define
-				nodeRequire, // __lifoDynamicRequire: the raw require import() uses (#183)
+				dynamicRequire(nodeRequire, filename), // __lifoDynamicRequire: what import() uses (#183)
 			));
 			if (print) printed = { value: result };
 
