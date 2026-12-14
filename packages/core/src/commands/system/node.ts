@@ -252,6 +252,21 @@ function cjsDecl(name: string): string {
 	return CJS_WRAPPER_PARAMS.has(name) ? 'var' : 'const';
 }
 
+/** The value `import * as` binds: a module whose default is a primitive
+ * (`export default 42`) still has a namespace with `.default`, so wrap it (#182). */
+function nsRequire(mod: string): string {
+	return `((m) => m !== null && (typeof m === "object" || typeof m === "function") ? m : { default: m })(require(${mod}))`;
+}
+
+/** CJS namespace interop for `import * as` transforms: a CJS-shaped module (a
+ * default-only ESM module transformed to `module.exports = fn`, or plain CJS)
+ * has no `.default`, but ESM's `import * as` namespace must expose one. Non-
+ * enumerable and only when absent, mirroring the dynamic-import prelude below
+ * (lifo-sh/lifo#182). */
+function nsInterop(name: string): string {
+	return `if (${name} != null && !${name}.__esModule && (typeof ${name} === "object" || typeof ${name} === "function") && !("default" in ${name})) { try { Object.defineProperty(${name}, "default", { value: ${name}, configurable: true }); } catch (e) {} }`;
+}
+
 /**
  * Classify whether the '/' at position i starts a regex literal.
  * - 'strong': preceded by an operator or keyword — reliably a regex.
@@ -590,6 +605,7 @@ const LIFO_REQUIRE_PRELUDE =
 	'var w = globalThis[Symbol.for("lifo.wasm.deferred")], s = w ? w.seq() : 0; ' +
 	'var m = require(id); ' +
 	'if (m != null && !m.__esModule && (typeof m === "object" || typeof m === "function") && !("default" in m)) { try { Object.defineProperty(m, "default", { value: m, configurable: true }); } catch (e) {} } ' +
+	'if (m === null || (typeof m !== "object" && typeof m !== "function")) m = { default: m }; ' +
 	'var p = w && w.after(s); return p ? p.then(function () { return m; }) : m; };\n';
 
 /**
@@ -817,7 +833,11 @@ export function transformEsmToCjs(source: string): string {
 
 	// Scan for export types to decide default export strategy
 	hasDefaultExport = /(?:^|\n)\s*export\s+default\s+/.test(result);
-	hasNamedExport = /(?:^|\n)\s*export\s+(?:const|let|var|function|class|\{|\*\s+from)/.test(result);
+	// Named-export forms include `async function` and `export * as ns from` (a
+	// namespace export lives on `exports`): missing either let `export default`
+	// take the `module.exports =` branch, which clobbered the named exports (#182).
+	// Braces and `*` need no space after `export` (minified `export{a}`, `export*from`).
+	hasNamedExport = /(?:^|\n)\s*export(?:\s+(?:const|let|var|async\s+function|function|class)|\s*\{|\s*\*\s*(?:from|as))/.test(result);
 
 	// --- Import transforms ---
 	// NOTE: JS identifiers can contain $ (e.g. fs$8, path$b in esbuild bundles).
@@ -830,15 +850,30 @@ export function transformEsmToCjs(source: string): string {
 			// Guard: ${ in captured names means regex matched inside a template literal
 			if (imports.includes('${')) return match;
 			const tmp = '__mod_' + defaultName;
+			// `default` specs are destructured separately below: a default-only
+			// module's exports IS the default (`module.exports = fn`, no `.default`),
+			// so plain destructuring would bind undefined (#182).
+			const defaultSpecs: string[] = [];
 			const mapped = imports.split(',').map((s: string) => {
 				const parts = s.trim().split(/\s+as\s+/);
 				const sourceProp = parts[0].trim();
 				const localName = parts.length === 2 ? parts[1].trim() : sourceProp;
 				if (localName) importSources.set(localName, { modRef: tmp, prop: sourceProp });
+				if (sourceProp === 'default') {
+					// `as` is import syntax; a destructuring pattern needs `default: local`.
+					defaultSpecs.push(parts.length === 2 ? `default: ${localName}` : 'default');
+					return '';
+				}
 				if (parts.length === 2) return `${sourceProp}: ${localName}`;
 				return sourceProp;
 			}).filter((s: string) => s).join(', ');
-			return `\n${indent}${cjsDecl(tmp)} ${tmp} = require(${mod});\n${indent}${cjsDecl(defaultName)} ${defaultName} = ${tmp}.default || ${tmp};\n${indent}const { ${mapped} } = ${tmp};`;
+			let out = `\n${indent}${cjsDecl(tmp)} ${tmp} = require(${mod});`;
+			if (mapped) out += `\n${indent}const { ${mapped} } = ${tmp};`;
+			if (defaultSpecs.length > 0) {
+				out += `\n${indent}const { ${defaultSpecs.join(', ')} } = ${tmp} && ${tmp}.default !== undefined ? ${tmp} : { default: ${tmp} };`;
+			}
+			out += `\n${indent}${cjsDecl(defaultName)} ${defaultName} = ${tmp}.default || ${tmp};`;
+			return out;
 		}
 	);
 
@@ -846,7 +881,7 @@ export function transformEsmToCjs(source: string): string {
 	result = result.replace(
 		/(?:^|\n)([ \t]*)import\s+([\w$]+)\s*,\s*\*\s*as\s+([\w$]+)\s+from\s*(['"][^'"]+['"])[ \t]*;?/g,
 		(_match, indent, defaultName, nsName, mod) => {
-			return `\n${indent}${cjsDecl(nsName)} ${nsName} = require(${mod});\n${indent}${cjsDecl(defaultName)} ${defaultName} = ${nsName}.default || ${nsName};`;
+			return `\n${indent}${cjsDecl(nsName)} ${nsName} = ${nsRequire(mod)};\n${indent}${nsInterop(nsName)}\n${indent}${cjsDecl(defaultName)} ${defaultName} = "default" in ${nsName} ? ${nsName}.default : ${nsName};`;
 		}
 	);
 
@@ -857,22 +892,38 @@ export function transformEsmToCjs(source: string): string {
 			// Guard: ${ in captured names means regex matched inside a template literal
 			if (imports.includes('${')) return match;
 			const modRef = '__imp_' + Math.random().toString(36).slice(2, 8);
+			// `default` specs are destructured separately below: a default-only
+			// module's exports IS the default (`module.exports = fn`, no `.default`),
+			// so plain destructuring would bind undefined (#182).
+			const defaultSpecs: string[] = [];
 			const mapped = imports.split(',').map((s: string) => {
 				const parts = s.trim().split(/\s+as\s+/);
 				const sourceProp = parts[0].trim();
 				const localName = parts.length === 2 ? parts[1].trim() : sourceProp;
 				if (localName) importSources.set(localName, { modRef, prop: sourceProp });
+				if (sourceProp === 'default') {
+					// `as` is import syntax; a destructuring pattern needs `default: local`.
+					defaultSpecs.push(parts.length === 2 ? `default: ${localName}` : 'default');
+					return '';
+				}
 				if (parts.length === 2) return `${sourceProp}: ${localName}`;
 				return sourceProp;
 			}).filter((s: string) => s).join(', ');
-			return `\n${indent}const ${modRef} = require(${mod});\n${indent}const { ${mapped} } = ${modRef};`;
+			let out = `\n${indent}const ${modRef} = require(${mod});`;
+			if (mapped) out += `\n${indent}const { ${mapped} } = ${modRef};`;
+			if (defaultSpecs.length > 0) {
+				out += `\n${indent}const { ${defaultSpecs.join(', ')} } = ${modRef} && ${modRef}.default !== undefined ? ${modRef} : { default: ${modRef} };`;
+			}
+			return out;
 		}
 	);
 
 	// import * as X from 'mod'
+	// The namespace gets the CJS interop (nsInterop): `import * as ns` of a
+	// default-only or CJS module must still expose `.default` (#182).
 	result = result.replace(
 		/(?:^|\n)([ \t]*)import\s*\*\s*as\s+([\w$]+)\s+from\s*(['"][^'"]+['"])[ \t]*;?/g,
-		(_match, indent, name, mod) => `\n${indent}${cjsDecl(name)} ${name} = require(${mod});`
+		(_match, indent, name, mod) => `\n${indent}${cjsDecl(name)} ${name} = ${nsRequire(mod)};\n${indent}${nsInterop(name)}`
 	);
 
 	// import X from 'mod' (default import)
@@ -931,7 +982,13 @@ export function transformEsmToCjs(source: string): string {
 				const parts = s.trim().split(/\s+as\s+/);
 				const local = parts[0].trim();
 				const exported = parts.length === 2 ? parts[1].trim() : local;
-				return `${indent}Object.defineProperty(exports, '${exported}', { get() { return ${tmpVar}.${local}; }, enumerable: true, configurable: true });`;
+				// Re-exporting `default`: the source may be CJS-shaped (a default-only
+				// ESM module becomes `module.exports = fn`, with no `.default`), so
+				// resolve it with the same interop the default-import transform uses (#182).
+				const value = local === 'default'
+					? `${tmpVar} && ${tmpVar}.default !== undefined ? ${tmpVar}.default : ${tmpVar}`
+					: `${tmpVar}.${local}`;
+				return `${indent}Object.defineProperty(exports, '${exported}', { get() { return ${value}; }, enumerable: true, configurable: true });`;
 			}).join('\n');
 			return `\n${indent}const ${tmpVar} = require(${mod});\n${assignments}`;
 		}
@@ -994,9 +1051,14 @@ export function transformEsmToCjs(source: string): string {
 				const isStringName = exported.startsWith('"') || exported.startsWith("'");
 				const src = importSources.get(local);
 				if (src) {
-					// Imported name → lazy getter reading from source module reference
+					// Imported name → lazy getter reading from source module reference.
+					// `default` resolves with the CJS interop — the source module may be
+					// `module.exports = fn` with no `.default` (#182) — same as at the import.
 					const key = isStringName ? exported : `'${exported}'`;
-					trailingExports.push(`Object.defineProperty(exports, ${key}, { get: function() { return ${src.modRef}.${src.prop}; }, enumerable: true, configurable: true });`);
+					const value = src.prop === 'default'
+						? `${src.modRef} && ${src.modRef}.default !== undefined ? ${src.modRef}.default : ${src.modRef}`
+						: `${src.modRef}.${src.prop}`;
+					trailingExports.push(`Object.defineProperty(exports, ${key}, { get: function() { return ${value}; }, enumerable: true, configurable: true });`);
 				} else if (isStringName) {
 					trailingExports.push(`exports[${exported}] = ${local};`);
 				} else {
