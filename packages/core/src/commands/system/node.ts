@@ -1138,6 +1138,8 @@ function createNodeRun(
 		let source: string;
 		let filename: string;
 		let scriptArgs: string[];
+		// process.argv[1]: the script's path as given, while `filename` is its real path.
+		let argvPath = '';
 
 		// -e / --eval runs code; -p / --print (also -pe) runs it and prints its value at the end.
 		let evalFlags = 0;
@@ -1169,7 +1171,10 @@ function createNodeRun(
 				}
 				throw e;
 			}
-			filename = scriptPath;
+			// As in Node, a symlinked entry loads from its real path, so its relative
+			// requires start there (#184).
+			argvPath = scriptPath;
+			try { filename = ctx.vfs.realpath(scriptPath); } catch { filename = scriptPath; }
 			scriptArgs = ctx.args.slice(1);
 			// TypeScript and JSX entries (node 22.18+ strips types; bun runs .tsx/.jsx too).
 			if (needsTypeScript(filename) && !(await loadTypeScript())) {
@@ -1405,7 +1410,7 @@ function createNodeRun(
 			stdout: runStdout,
 			stderr: runStderr,
 			// Code from -e/-p has no script path in argv, as in Node.
-			argv: filename === '[eval]' ? scriptArgs : [filename, ...scriptArgs],
+			argv: filename === '[eval]' ? scriptArgs : [argvPath, ...scriptArgs],
 			filename,
 			dirname: dir,
 			signal: ctx.signal,
@@ -2190,7 +2195,7 @@ function createNodeRun(
 
 			// 3. Default to index.js
 			const indexPath = join(pkgDir, 'index.js');
-			if (ctx.vfs.exists(indexPath)) return { path: indexPath };
+			if (ctx.vfs.exists(indexPath)) return resolveVfsModule('./index.js', pkgDir);
 
 			return null;
 		}

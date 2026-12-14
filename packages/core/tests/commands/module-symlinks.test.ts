@@ -90,4 +90,31 @@ describe('module resolution follows symlinks (issue #184)', () => {
     expect(code).toBe(0);
     expect(ctx.stdout.text).toBe('hi\n');
   });
+
+  // A package with only an index.js takes resolvePackageEntry's default branch, and a
+  // bare specifier is how Next.js requires the links under .next/node_modules.
+  it('resolves a symlinked package required by bare name', async () => {
+    const { default: node } = await import('../../src/commands/system/node.js');
+    vfs.mkdir('/app/.next/server', { recursive: true });
+    vfs.writeFile('/app/.next/server/page.js', 'module.exports = require("pkg-abc123")');
+    vfs.writeFile('/app/main.js', 'console.log(require("./.next/server/page.js"));');
+    const ctx = createContext(vfs, ['/app/main.js']);
+    const code = await node(ctx);
+    expect(ctx.stderr.text).toBe('');
+    expect(code).toBe(0);
+    expect(ctx.stdout.text).toBe('found\n');
+  });
+
+  it('resolves a symlinked entry file from its real path, keeping argv[1] as given', async () => {
+    const { default: node } = await import('../../src/commands/system/node.js');
+    vfs.mkdir('/app/real', { recursive: true });
+    vfs.writeFile('/app/real/entry.js', 'console.log(require("./sib.js"), __filename, process.argv[1])');
+    vfs.writeFile('/app/real/sib.js', 'module.exports = "sib"');
+    vfs.symlink('real/entry.js', '/app/linked.js');
+    const ctx = createContext(vfs, ['/app/linked.js']);
+    const code = await node(ctx);
+    expect(ctx.stderr.text).toBe('');
+    expect(code).toBe(0);
+    expect(ctx.stdout.text).toBe('sib /app/real/entry.js /app/linked.js\n');
+  });
 });
