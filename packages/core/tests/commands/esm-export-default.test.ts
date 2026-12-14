@@ -125,6 +125,27 @@ console.log(typeof def, version, typeof a);
     expect(stdout).toBe('function 2.0 function\n');
   });
 
+  it('export default keeps named exports written without a space (minified)', async () => {
+    vfs.writeFile('/tmp/min.mjs', `export default function init() {}\nconst one = 1;\nexport{one};\n`);
+    const { code, stdout } = await run(`
+import def, { one } from './min.mjs';
+console.log(typeof def, one);
+    `);
+    expect(code).toBe(0);
+    expect(stdout).toBe('function 1\n');
+  });
+
+  it('export default keeps a star re-export written without spaces (minified)', async () => {
+    vfs.writeFile('/tmp/base.mjs', `export const red = 'r';\n`);
+    vfs.writeFile('/tmp/star.mjs', `export default 'main';\nexport*from'./base.mjs';\n`);
+    const { code, stdout } = await run(`
+import def, { red } from './star.mjs';
+console.log(def, red);
+    `);
+    expect(code).toBe(0);
+    expect(stdout).toBe('main r\n');
+  });
+
   it('export default + export * as ns from keeps both', async () => {
     vfs.writeFile('/tmp/base.mjs', `export const red = 'r';\n`);
     vfs.writeFile('/tmp/dep4.mjs', `

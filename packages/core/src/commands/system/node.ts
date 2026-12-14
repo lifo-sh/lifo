@@ -829,7 +829,8 @@ export function transformEsmToCjs(source: string): string {
 	// Named-export forms include `async function` and `export * as ns from` (a
 	// namespace export lives on `exports`): missing either let `export default`
 	// take the `module.exports =` branch, which clobbered the named exports (#182).
-	hasNamedExport = /(?:^|\n)\s*export\s+(?:const|let|var|async\s+function|function|class|\{|\*\s+(?:from|as))/.test(result);
+	// Braces and `*` need no space after `export` (minified `export{a}`, `export*from`).
+	hasNamedExport = /(?:^|\n)\s*export(?:\s+(?:const|let|var|async\s+function|function|class)|\s*\{|\s*\*\s*(?:from|as))/.test(result);
 
 	// --- Import transforms ---
 	// NOTE: JS identifiers can contain $ (e.g. fs$8, path$b in esbuild bundles).
