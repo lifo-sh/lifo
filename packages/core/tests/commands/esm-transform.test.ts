@@ -197,3 +197,68 @@ describe('transformEsmToCjs: wrapper-parameter names (Vite 8, oxc-parser)', () =
   });
 });
 
+describe('transformEsmToCjs: generator function exports (#185)', () => {
+	// Runs the transformed module body and returns what it exported.
+	function run(src: string): Record<string, unknown> {
+		const out = transformEsmToCjs(src);
+		const module = { exports: {} as Record<string, unknown> };
+		new Function('exports', 'require', 'module', out)(module.exports, () => {
+			throw new Error('unexpected require');
+		}, module);
+		return module.exports;
+	}
+
+	it('transforms export function* into a named CJS export', () => {
+		const src = 'export function* a() { yield 1; yield 2; }';
+		const out = transformEsmToCjs(src);
+		expect(noEsmSyntax(out)).toBe(true);
+		expect(out).toContain('exports.a = a;');
+		const exports = run(src);
+		expect(typeof exports.a).toBe('function');
+		const it = (exports.a as () => Generator<number>)();
+		expect(it.next().value).toBe(1);
+		expect(it.next().value).toBe(2);
+		expect(it.next().done).toBe(true);
+	});
+
+	it('transforms export async function* into a named CJS export', async () => {
+		const src = 'export async function* b() { yield 1; yield 2; }';
+		const out = transformEsmToCjs(src);
+		expect(noEsmSyntax(out)).toBe(true);
+		expect(out).toContain('exports.b = b;');
+		const exports = run(src);
+		const gen = (exports.b as () => AsyncGenerator<number>)();
+		expect(typeof gen[Symbol.asyncIterator]).toBe('function');
+		const got: number[] = [];
+		for await (const v of gen) got.push(v);
+		expect(got).toEqual([1, 2]);
+	});
+
+	it('transforms the "function *name" spacing too', () => {
+		const src = 'export function *c() { yield 3; }';
+		const out = transformEsmToCjs(src);
+		expect(noEsmSyntax(out)).toBe(true);
+		expect(out).toContain('exports.c = c;');
+		const exports = run(src);
+		expect([...(exports.c as () => Generator<number>)()]).toEqual([3]);
+	});
+
+	it('leaves `export function*` inside a template literal alone', () => {
+		// The masker replaces the whole literal before the decl regex runs, so
+		// the `${fn}` can never be mistaken for an export declaration.
+		const src = 'const fn = "g";\nconst s = `export function* ${fn}`;\nexport { s };';
+		const out = transformEsmToCjs(src);
+		expect(out).toContain('`export function* ${fn}`');
+		expect(noEsmSyntax(out)).toBe(true);
+		expect(run(src).s).toBe('export function* g');
+	});
+
+	it('keeps export default function* working (module.exports = function*)', () => {
+		const src = 'export default function* g() { yield 7; }';
+		const out = transformEsmToCjs(src);
+		expect(noEsmSyntax(out)).toBe(true);
+		expect(out).toContain('module.exports = function* g()');
+		const exports = run(src);
+		expect([...(exports as unknown as () => Generator<number>)()]).toEqual([7]);
+	});
+});
