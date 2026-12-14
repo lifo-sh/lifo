@@ -184,6 +184,13 @@ describe('ESM top-level await in imported modules', () => {
     return { code, stdout: ctx.stdout.text, stderr: ctx.stderr.text };
   }
 
+  it("import() of the issue's repro module (a primitive default) gives the value", async () => {
+    const { stdout } = await run("console.log((await import('./mod.mjs')).default);\n", {
+      'mod.mjs': 'const x = await Promise.resolve(1);\nexport default x;\n',
+    });
+    expect(stdout).toBe('1\n');
+  });
+
   it('a second import() of a module still evaluating waits for it', async () => {
     const { stdout } = await run(
       "const p = import('./slow.mjs');\nconst q = await import('./slow.mjs');\nconsole.log(q.v, (await p).v);\n",

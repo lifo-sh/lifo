@@ -595,6 +595,7 @@ const LIFO_REQUIRE_PRELUDE =
 	'var w = globalThis[Symbol.for("lifo.wasm.deferred")], s = w ? w.seq() : 0; ' +
 	'var m = (typeof __lifoDynamicRequire === "function" ? __lifoDynamicRequire : require)(id); ' +
 	'if (m != null && typeof m.then === "function" && m.__lifoTla) { return m.then(function (mm) { ' +
+	'if (mm === null || (typeof mm !== "object" && typeof mm !== "function")) mm = { default: mm }; ' +
 	'if (mm != null && !mm.__esModule && (typeof mm === "object" || typeof mm === "function") && !("default" in mm)) { try { Object.defineProperty(mm, "default", { value: mm, configurable: true }); } catch (e) {} } ' +
 	'var q = w && w.after(s); return q ? q.then(function () { return mm; }) : mm; }); } ' +
 	'if (m != null && !m.__esModule && (typeof m === "object" || typeof m === "function") && !("default" in m)) { try { Object.defineProperty(m, "default", { value: m, configurable: true }); } catch (e) {} } ' +
