@@ -1916,7 +1916,27 @@ function createNodeRun(
 			);
 		};
 
+		/**
+		 * Resolve a specifier to a real path. Like Node's default resolution (no
+		 * --preserve-symlinks), every symlink is followed to its real path, so the
+		 * module cache keys on one identity per real file (requiring via a link and via
+		 * the real path load once) and relative requires inside the module base on the
+		 * real directory (Next.js standalone output links packages under
+		 * .next/node_modules; issue #184). realpath throws ENOENT for paths that do not
+		 * exist (resolution should only yield existing paths, but provider-backed mounts
+		 * and races make the guard cheap), and falls back to the unresolved path.
+		 */
 		function resolveVfsModule(name: string, fromDir: string): { path: string } | null {
+			const resolved = resolveVfsModuleImpl(name, fromDir);
+			if (!resolved) return null;
+			try {
+				return { path: ctx.vfs.realpath(resolved.path) };
+			} catch {
+				return resolved;
+			}
+		}
+
+		function resolveVfsModuleImpl(name: string, fromDir: string): { path: string } | null {
 			const absPath = resolve(fromDir, name);
 
 			// Try exact path
