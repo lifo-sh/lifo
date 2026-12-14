@@ -4,7 +4,7 @@ import { createModuleMap, ProcessExitError } from '../../node-compat/index.js';
 import type { NodeContext } from '../../node-compat/index.js';
 import type { ForkOptions } from '../../node-compat/child_process.js';
 import { EventEmitter } from '../../node-compat/events.js';
-import { instrumentAwaits, scanEsmTla } from '../../node-compat/await-context.js';
+import { instrumentAwaits, mayAwaitAtTopLevel, scanEsmTla } from '../../node-compat/await-context.js';
 import { createProcess, createInteractiveStdin } from '../../node-compat/process.js';
 import { createModuleClass } from '../../node-compat/module.js';
 
@@ -2289,6 +2289,27 @@ function createNodeRun(
 			}
 		}
 
+		// The top-level-await check and the load need the same prepared source and CommonJS
+		// form, so each is made once. Loading a module drops its entry.
+		const sourceMemo = new Map<string, { raw: string; source: string }>();
+		const cjsMemo = new Map<string, { source: string; cjs: string }>();
+
+		function moduleSource(modFilename: string, raw: string): string {
+			const memo = sourceMemo.get(modFilename);
+			if (memo?.raw === raw) return memo.source;
+			const source = fromTypeScript(stripShebang(adaptPackageSource(modFilename, raw)), modFilename);
+			sourceMemo.set(modFilename, { raw, source });
+			return source;
+		}
+
+		function esmToCjs(modFilename: string, source: string): string {
+			const memo = cjsMemo.get(modFilename);
+			if (memo?.source === source) return memo.cjs;
+			const cjs = transformEsmToCjs(source);
+			cjsMemo.set(modFilename, { source, cjs });
+			return cjs;
+		}
+
 		/** Every `from 'x'` and `import 'x'` in the text: it may match inside a string or a
 		 * comment, which only costs a parse, but it does not miss a real static import. */
 		function mayImportTainted(source: string, fromFile: string): boolean {
@@ -2316,13 +2337,14 @@ function createNodeRun(
 			try {
 				const clean = source !== undefined
 					? source
-					: fromTypeScript(stripShebang(ctx.vfs.readFileString(modFilename)), modFilename);
+					: moduleSource(modFilename, ctx.vfs.readFileString(modFilename));
 				// Only ESM is scanned, and only when it could hold what the scan looks for.
-				// A module that never says `await` is tainted only through what it imports, so
-				// it is parsed only if something it may import is tainted: parsing every module
-				// of a large graph more than doubled its load time.
+				// The parse is skipped unless the module itself may await at its top level, or
+				// something it may import is tainted: parsing every module of a large graph
+				// more than doubled its load time.
 				if (shouldTreatAsEsm(clean, modFilename, ctx.vfs) && /\b(?:import|export|await)\b/.test(clean)
-					&& (/\bawait\b/.test(clean) || mayImportTainted(clean, modFilename))) {
+					&& ((/\bawait\b/.test(clean) && mayAwaitAtTopLevel(esmToCjs(modFilename, clean)))
+						|| mayImportTainted(clean, modFilename))) {
 					const info = scanEsmTla(clean);
 					if (info) {
 						let tainted = info.hasTla;
@@ -2554,18 +2576,20 @@ function createNodeRun(
 			};
 
 			// Registered package adapters may adjust a module's code as it loads (package-adapters.ts).
-			let cleanSource = fromTypeScript(stripShebang(adaptPackageSource(modFilename, modSource)), modFilename);
+			let cleanSource = moduleSource(modFilename, modSource);
 			const isEsModule = shouldTreatAsEsm(cleanSource, modFilename, ctx.vfs);
 			// TLA taint (#183), from the PRE-transform source: a tainted module evaluates
 			// asynchronously and returns a promise (see the machinery above executeModule).
 			const tlaTaint = isEsModule ? computeTaint(modFilename, cleanSource) : NO_TLA;
 			if (isEsModule) {
-				cleanSource = transformEsmToCjs(cleanSource);
+				cleanSource = esmToCjs(modFilename, cleanSource);
 			} else {
 				// CJS modules skip transformEsmToCjs, but still may use dynamic import()
 				// (e.g. pglite's index.cjs → import('fs/promises')). Rewrite those too.
 				cleanSource = rewriteDynamicImports(cleanSource);
 			}
+			sourceMemo.delete(modFilename);
+			cjsMemo.delete(modFilename);
 			// Carry AsyncLocalStorage's stores across this module's awaits (await-context.ts).
 			cleanSource = instrumentAwaits(cleanSource);
 			const wrapped = `(${tlaTaint.tainted ? 'async ' : ''}function(${buildWrapperParams(cleanSource)}) {\n${cleanSource}\n})`;
@@ -2739,7 +2763,7 @@ function createNodeRun(
 		// tainted static imports before its body runs (the prologue below).
 		const mainTaint = isEsm ? computeTaint(filename, cleanMainSource) : NO_TLA;
 		if (isEsm) {
-			cleanMainSource = transformEsmToCjs(cleanMainSource);
+			cleanMainSource = esmToCjs(filename, cleanMainSource);
 		} else {
 			// A CommonJS entry may use dynamic import() too, as required modules do (below).
 			cleanMainSource = rewriteDynamicImports(cleanMainSource);

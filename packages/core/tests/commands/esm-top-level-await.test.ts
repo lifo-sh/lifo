@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { VFS } from '../../src/kernel/vfs/index.js';
 import type { CommandContext, CommandOutputStream } from '../../src/commands/types.js';
-import { scanEsmTla } from '../../src/node-compat/await-context.js';
+import { scanEsmTla, mayAwaitAtTopLevel } from '../../src/node-compat/await-context.js';
 
 function createContext(vfs: VFS, args: string[], cwd = '/'): CommandContext & { stdout: CommandOutputStream & { text: string }; stderr: CommandOutputStream & { text: string } } {
   const stdout = { text: '', write(t: string) { this.text += t; } };
@@ -260,5 +260,32 @@ describe('ESM top-level await in imported modules', () => {
       'm.mjs': "export const early = 1;\nawait null;\nthrow new Error('boom');\n",
     });
     expect(stdout).toBe('ERR_REQUIRE_ASYNC_MODULE\n');
+  });
+
+  // The cheap check that decides whether a module has to be parsed at all. A false
+  // `false` would load a top-level-await module synchronously, so it must see every form.
+  it('mayAwaitAtTopLevel sees every form of top-level await', () => {
+    const forms = [
+      'await x;', 'await(x);', 'await [1];', 'await -1;', 'const a = await x;', 'for await (const v of x) {}',
+      'if (a) { await x }', 'class A extends (await x) {}', 'class A { [await x]() {} }', 'x(await y);',
+      '`${await x}`;', 'try { await x } catch {}', 'label: await x;', 'module.exports = await x;',
+    ];
+    expect(forms.filter((source) => !mayAwaitAtTopLevel(source))).toEqual([]);
+  });
+
+  it('mayAwaitAtTopLevel rules out modules that only await inside functions', () => {
+    const forms = [
+      'async function f() { await x; }', 'const g = async () => await x;', 'class C { async m() { for await (const v of x) {} } }',
+      'function f() { return arguments.length; }', 'const s = "await x"; // await y', 'const r = /await x/;',
+    ];
+    expect(forms.filter((source) => mayAwaitAtTopLevel(source))).toEqual([]);
+  });
+
+  it('a parenthesised top-level await is still awaited', async () => {
+    const { stdout, stderr } = await run("import { v } from './p.mjs';\nconsole.log(v);\n", {
+      'p.mjs': 'export const v = await(Promise.resolve("paren"));\n',
+    });
+    expect(stderr).toBe('');
+    expect(stdout).toBe('paren\n');
   });
 });

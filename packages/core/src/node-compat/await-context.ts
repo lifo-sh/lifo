@@ -171,3 +171,19 @@ export function scanEsmTla(source: string): EsmTlaScan | null {
 	walk(program, 0);
 	return { hasTla, imports };
 }
+
+/**
+ * A cheap check for top-level await in a module's CommonJS form, so that only a module
+ * that may have it is parsed (#183). Code inside a class static block may not await, and
+ * compiling (never running) it there is far faster than a second parse. `false` proves
+ * there is no top-level await; `true` may also be `arguments` or a `return` at the top,
+ * and the caller then parses to find out.
+ */
+export function mayAwaitAtTopLevel(cjs: string): boolean {
+	try {
+		new Function(`(class { static {\n${cjs}\n} })`);
+		return false;
+	} catch {
+		return true;
+	}
+}
