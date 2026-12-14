@@ -2261,6 +2261,16 @@ function createNodeRun(
 			}
 		}
 
+		/** Every `from 'x'` and `import 'x'` in the text: it may match inside a string or a
+		 * comment, which only costs a parse, but it does not miss a real static import. */
+		function mayImportTainted(source: string, fromFile: string): boolean {
+			for (const [, , spec] of source.matchAll(/\b(?:from|import)\s*(['"])([^'"\n]+)\1/g)) {
+				const path = resolveStaticImportPath(spec, fromFile);
+				if (path && computeTaint(path).tainted) return true;
+			}
+			return false;
+		}
+
 		/**
 		 * Is this module tainted: does it await at its top level, or statically import
 		 * (transitively) a module that does? `source` is the module's pre-transform
@@ -2280,7 +2290,11 @@ function createNodeRun(
 					? source
 					: fromTypeScript(stripShebang(ctx.vfs.readFileString(modFilename)), modFilename);
 				// Only ESM is scanned, and only when it could hold what the scan looks for.
-				if (shouldTreatAsEsm(clean, modFilename, ctx.vfs) && /\b(?:import|export|await)\b/.test(clean)) {
+				// A module that never says `await` is tainted only through what it imports, so
+				// it is parsed only if something it may import is tainted: parsing every module
+				// of a large graph more than doubled its load time.
+				if (shouldTreatAsEsm(clean, modFilename, ctx.vfs) && /\b(?:import|export|await)\b/.test(clean)
+					&& (/\bawait\b/.test(clean) || mayImportTainted(clean, modFilename))) {
 					const info = scanEsmTla(clean);
 					if (info) {
 						let tainted = info.hasTla;
