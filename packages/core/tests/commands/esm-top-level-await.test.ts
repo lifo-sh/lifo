@@ -237,4 +237,28 @@ describe('ESM top-level await in imported modules', () => {
     expect(code).toBe(1);
     expect(stderr).toContain('loose');
   });
+
+  const REQUIRE = [
+    "import { createRequire } from 'node:module';",
+    "const require = createRequire(import.meta.url);",
+    "const attempt = () => { try { console.log('returned', typeof require('./m.mjs').then); } catch (e) { console.log(e.code); } };",
+    '',
+  ].join('\n');
+
+  it('createRequire() in the entry never hands back the evaluation promise', async () => {
+    const { stdout } = await run(REQUIRE + 'attempt();\n', { 'm.mjs': SLOW });
+    expect(stdout).toBe('ERR_REQUIRE_ASYNC_MODULE\n');
+  });
+
+  it('require() of a module an import() is still evaluating throws, not partial exports', async () => {
+    const { stdout } = await run(REQUIRE + "const p = import('./m.mjs');\nattempt();\nawait p;\n", { 'm.mjs': SLOW });
+    expect(stdout).toBe('ERR_REQUIRE_ASYNC_MODULE\n');
+  });
+
+  it('require() of a module that failed to evaluate throws, not partial exports', async () => {
+    const { stdout } = await run(REQUIRE + "await import('./m.mjs').catch(() => {});\nattempt();\n", {
+      'm.mjs': "export const early = 1;\nawait null;\nthrow new Error('boom');\n",
+    });
+    expect(stdout).toBe('ERR_REQUIRE_ASYNC_MODULE\n');
+  });
 });

@@ -1916,7 +1916,7 @@ function createNodeRun(
 			return createModuleClass(
 				{ executeCjs: nodeCtx.executeCjs },
 				{
-					createRequire: (filename: string | URL) => createRequireAt(filename, nodeRequire, moduleMap),
+					createRequire: (filename: string | URL) => createRequireAt(filename, syncRequire(nodeRequire, String(filename), () => true), moduleMap),
 					builtinModules: builtinNames,
 					isBuiltin: (s: string) => {
 						const n = s.startsWith('node:') ? s.slice(5) : s;
@@ -2206,6 +2206,7 @@ function createNodeRun(
 		const taintMemo = new Map<string, TaintInfo>();
 		// path -> the evaluation promise executeModule() returned for a tainted module.
 		const tlaPendingPromises = new Map<string, Promise<unknown>>();
+		const tlaDone = new Set<string>();
 		// The exact promise objects tainted modules return: require() that gets one back
 		// turns it into ERR_REQUIRE_ASYNC_MODULE instead of leaking the promise.
 		const tlaPromiseTags = new WeakSet<object>();
@@ -2220,6 +2221,32 @@ function createNodeRun(
 				current = tlaWaitingOn.get(current);
 			}
 			return false;
+		}
+
+		/** require() as a module calls it: an evaluation promise is never handed back. With
+		 * `commonJs` (not a transformed static import, which may see a cycle's partial
+		 * exports), a module still evaluating, or failed, throws too, as in Node. */
+		function syncRequire(load: (name: string) => unknown, fromFile: string, commonJs: () => boolean) {
+			return (name: string): unknown => {
+				if (commonJs() && typeof name === 'string') {
+					const path = resolveStaticImportPath(name, fromFile);
+					if (path && moduleCache.has(path) && tlaPendingPromises.has(path) && !tlaDone.has(path)) {
+						throw requireAsyncModuleError(name, fromFile);
+					}
+				}
+				const value = load(name);
+				if (value instanceof Promise && tlaPromiseTags.has(value)) {
+					// The caller cannot await it, and one that catches the throw leaves the
+					// evaluation promise orphaned: mark it handled so a plain rejection does not
+					// surface as an unhandledRejection. A process.exit() inside the module still
+					// ends the run with its code. The ESM await path has its own handling.
+					value.catch((e: unknown) => {
+						if (e instanceof ProcessExitError) onRejection(e);
+					});
+					throw requireAsyncModuleError(name, fromFile);
+				}
+				return value;
+			};
 		}
 
 		/** What import() calls: a top-level-await module still evaluating, or failed, is not
@@ -2499,26 +2526,10 @@ function createNodeRun(
 			(modRequire as unknown as { cache: unknown }).cache = requireCache;
 			(modRequire as unknown as { extensions: unknown }).extensions = requireExtensions;
 
-			// The `require` a module sees: modRequire, except that a top-level-await
-			// module's evaluation promise (#183) becomes ERR_REQUIRE_ASYNC_MODULE rather
-			// than a silently-returned promise. Dynamic import() bypasses this through
-			// __lifoDynamicRequire (the raw modRequire, the last wrapper parameter).
-			const requireForModule = ((name: string): unknown => {
-				const value = modRequire(name);
-				if (value instanceof Promise && tlaPromiseTags.has(value)) {
-					// The CJS caller cannot await it, and one that catches the throw leaves the
-					// evaluation promise orphaned: mark it handled so a plain rejection does not
-					// surface as an unhandledRejection nobody can act on. A process.exit() inside
-					// the module still ends the run with its code (the rejection path is how an
-					// async exit reaches the runner). The ESM await path has its own handling;
-					// an extra handler never affects it.
-					value.catch((e: unknown) => {
-						if (e instanceof ProcessExitError) onRejection(e);
-					});
-					throw requireAsyncModuleError(name, modFilename);
-				}
-				return value;
-			}) as ((name: string) => unknown) & { resolve?: unknown; cache?: unknown; extensions?: unknown };
+			// The `require` a module sees (#183). Dynamic import() bypasses this through
+			// __lifoDynamicRequire, the last wrapper parameter.
+			const requireForModule = syncRequire(modRequire, modFilename, () => !isEsModule) as
+				((name: string) => unknown) & { resolve?: unknown; cache?: unknown; extensions?: unknown };
 			requireForModule.resolve = (modRequire as { resolve?: unknown }).resolve;
 			requireForModule.cache = requireCache;
 			requireForModule.extensions = requireExtensions;
@@ -2531,7 +2542,7 @@ function createNodeRun(
 				return createModuleClass(
 					{ executeCjs: nodeCtx.executeCjs },
 					{
-						createRequire: (filename: string | URL) => createRequireAt(filename, requireForModule, modModuleMap),
+						createRequire: (filename: string | URL) => createRequireAt(filename, syncRequire(modRequire, modFilename, () => true), modModuleMap),
 						builtinModules: builtinNames,
 						isBuiltin: (s: string) => {
 							const n = s.startsWith('node:') ? s.slice(5) : s;
@@ -2688,6 +2699,7 @@ function createNodeRun(
 						await tlaAwaitDeps(cacheKey, tlaTaint.deps, requireForModule);
 						await invokeModule();
 						finishModule();
+						tlaDone.add(cacheKey);
 						return modModule.exports;
 					} finally {
 						restoreGlobals();
@@ -2837,21 +2849,10 @@ function createNodeRun(
 		const mainImportMetaUrl = 'file://' + filename;
 		const mainImportMeta = { url: mainImportMetaUrl, dirname: dir, filename };
 		const mainImportMetaResolve = (specifier: string) => { throw new Error(`import.meta.resolve('${specifier}') is not supported`); };
-		// The require the entry sees: nodeRequire, except a top-level-await module's
-		// evaluation promise (#183) becomes ERR_REQUIRE_ASYNC_MODULE rather than a silent
-		// promise. Dynamic import() bypasses this through __lifoDynamicRequire (nodeRequire,
-		// the last wrapper argument).
-		const entryRequire = ((name: string): unknown => {
-			const value = nodeRequire(name);
-			if (value instanceof Promise && tlaPromiseTags.has(value)) {
-				// Orphaned-rejection guard — see requireForModule.
-				value.catch((e: unknown) => {
-					if (e instanceof ProcessExitError) onRejection(e);
-				});
-				throw requireAsyncModuleError(name, filename);
-			}
-			return value;
-		}) as ((name: string) => unknown) & { resolve?: unknown; cache?: unknown; extensions?: unknown };
+		// The require the entry sees (#183). Dynamic import() bypasses this through
+		// __lifoDynamicRequire.
+		const entryRequire = syncRequire(nodeRequire, filename, () => !isEsm) as
+			((name: string) => unknown) & { resolve?: unknown; cache?: unknown; extensions?: unknown };
 		entryRequire.resolve = (nodeRequire as { resolve?: unknown }).resolve;
 		entryRequire.cache = (nodeRequire as { cache?: unknown }).cache;
 		entryRequire.extensions = (nodeRequire as { extensions?: unknown }).extensions;
