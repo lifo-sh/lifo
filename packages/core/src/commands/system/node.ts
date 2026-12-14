@@ -960,9 +960,9 @@ export function transformEsmToCjs(source: string): string {
 		}
 	);
 
-	// export function f(...) / export async function f(...) / export class C
+	// export function f(...) / export function* f(...) / export async function[*] f(...) / export class C
 	result = result.replace(
-		/(?:^|\n)([ \t]*)export\s+(async\s+function\s+([\w$]+)|function\s+([\w$]+)|class\s+([\w$]+))/g,
+		/(?:^|\n)([ \t]*)export\s+(async\s+function\s*\*?\s*([\w$]+)|function\s*\*?\s*([\w$]+)|class\s+([\w$]+))/g,
 		(match, indent, decl, asyncFnName, fnName, className, offset: number) => {
 			// Guard: if char after match is '{', it's a template literal `export function ${fn}`
 			// Real exports have '(' after function name or '{' after class + whitespace
