@@ -1,3 +1,9 @@
+## 0.11.1
+
+### Patch Changes
+
+- `browser-metro --editor`: the reanimated shim covers every layout animation and builder method (lifo-sh/lifo#193). `LinearTransition` and the other layout transitions were not exported, so `LinearTransition.duration(220)` threw "Cannot read properties of undefined (reading 'duration')", and the builder lacked `easing()` and other chainable methods, so `FadeInDown.delay(80).duration(500).easing(...)` threw ".easing is not a function". Either way the artboard stayed blank. Every preset and transition reanimated exports now resolves to one chainable builder with reanimated's whole builder API, and `Keyframe` is exported.
+
 ## 0.11.0
 
 ### Minor Changes
