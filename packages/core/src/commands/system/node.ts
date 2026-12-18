@@ -4,7 +4,7 @@ import { createModuleMap, ProcessExitError } from '../../node-compat/index.js';
 import type { NodeContext } from '../../node-compat/index.js';
 import type { ForkOptions } from '../../node-compat/child_process.js';
 import { EventEmitter } from '../../node-compat/events.js';
-import { instrumentAwaits } from '../../node-compat/await-context.js';
+import { instrumentAwaits, mayAwaitAtTopLevel, scanEsmTla } from '../../node-compat/await-context.js';
 import { createProcess, createInteractiveStdin } from '../../node-compat/process.js';
 import { createModuleClass } from '../../node-compat/module.js';
 
@@ -584,11 +584,20 @@ function unmaskStringLiterals(src: string, literals: string[]): string {
  * - When loading the module started a large WebAssembly instance that a page's main thread may
  *   only make asynchronously (wasm-main-thread.ts), the result waits for it, so the module is
  *   ready as it would be in Node (Next.js's `await import('@next/swc-wasm-nodejs/wasm.js')`).
+ * - Top-level await in the target module (#183): __lifoDynamicRequire — the raw require the
+ *   wrapper now carries as its last parameter — hands back the module's evaluation promise;
+ *   the interop waits for it and applies to the resolved exports. Without that parameter (the
+ *   browser-bundle path, which doesn't pass it) the prelude falls back to `require` and behaves
+ *   exactly as before.
  */
 const LIFO_REQUIRE_PRELUDE =
 	'var __lifoRequire = function (id) { ' +
 	'var w = globalThis[Symbol.for("lifo.wasm.deferred")], s = w ? w.seq() : 0; ' +
-	'var m = require(id); ' +
+	'var m = (typeof __lifoDynamicRequire === "function" ? __lifoDynamicRequire : require)(id); ' +
+	'if (m != null && typeof m.then === "function" && m.__lifoTla) { return m.then(function (mm) { ' +
+	'if (mm === null || (typeof mm !== "object" && typeof mm !== "function")) mm = { default: mm }; ' +
+	'if (mm != null && !mm.__esModule && (typeof mm === "object" || typeof mm === "function") && !("default" in mm)) { try { Object.defineProperty(mm, "default", { value: mm, configurable: true }); } catch (e) {} } ' +
+	'var q = w && w.after(s); return q ? q.then(function () { return mm; }) : mm; }); } ' +
 	'if (m != null && !m.__esModule && (typeof m === "object" || typeof m === "function") && !("default" in m)) { try { Object.defineProperty(m, "default", { value: m, configurable: true }); } catch (e) {} } ' +
 	'var p = w && w.after(s); return p ? p.then(function () { return m; }) : m; };\n';
 
@@ -690,7 +699,7 @@ const REALM_CLEAR_IMMEDIATE = (globalThis as Record<string, unknown>).clearImmed
 const SHADOWABLE_WRAPPER_PARAMS = ['console', 'process', 'Buffer', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'global', 'window', 'document', 'self', 'navigator', 'fetch', 'setImmediate', 'clearImmediate', 'define'];
 
 /**
- * `define` is the LAST wrapper parameter and no caller passes it, so inside a
+ * `define` is a wrapper parameter no caller passes, so inside a
  * module it is always undefined, as in Node. Without it a bare `define` reads
  * the host page's global: once the page has an AMD loader (Monaco's
  * vs/loader.js sets `define.amd`), every UMD package takes its AMD branch,
@@ -703,8 +712,10 @@ const EVAL_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-pe', '-ep']);
 
 function buildWrapperParams(source: string): string {
 	// setImmediate/clearImmediate come after fetch (added after the rest): browsers have none, so a
-	// bare `setImmediate(...)` (napi-rs loaders, emnapi) threw outside a Node host. `define` stays last.
-	const params = ['exports', 'require', 'module', '__filename', '__dirname', 'console', 'process', 'Buffer', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'global', '__importMetaUrl', '__importMeta', '__importMetaResolve', 'window', 'document', 'self', 'navigator', 'fetch', 'setImmediate', 'clearImmediate', 'define'];
+	// bare `setImmediate(...)` (napi-rs loaders, emnapi) threw outside a Node host. `define` stays
+	// second-to-last; `__lifoDynamicRequire` (the raw require dynamic import() uses for
+	// top-level-await modules, #183) is last, and only executeModule and the entry pass it.
+	const params = ['exports', 'require', 'module', '__filename', '__dirname', 'console', 'process', 'Buffer', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'global', '__importMetaUrl', '__importMeta', '__importMetaResolve', 'window', 'document', 'self', 'navigator', 'fetch', 'setImmediate', 'clearImmediate', 'define', '__lifoDynamicRequire'];
 	return params.map((p) => {
 		if (!SHADOWABLE_WRAPPER_PARAMS.includes(p)) return p;
 		// Direct declaration, e.g. `const Buffer = ...` / `class Buffer {}`.
@@ -1905,7 +1916,7 @@ function createNodeRun(
 			return createModuleClass(
 				{ executeCjs: nodeCtx.executeCjs },
 				{
-					createRequire: (filename: string | URL) => createRequireAt(filename, nodeRequire, moduleMap),
+					createRequire: (filename: string | URL) => createRequireAt(filename, syncRequire(nodeRequire, String(filename), () => true), moduleMap),
 					builtinModules: builtinNames,
 					isBuiltin: (s: string) => {
 						const n = s.startsWith('node:') ? s.slice(5) : s;
@@ -2175,6 +2186,206 @@ function createNodeRun(
 			return null;
 		}
 
+		// --- Top-level await in ESM (#183) -------------------------------------------
+		// A module that awaits at its top level cannot finish synchronously: its exports
+		// are complete only once the awaits settle. Such a module — and every module that
+		// statically imports it, transitively — evaluates through an async wrapper and
+		// executeModule() returns a promise for it; an importer awaits the tainted
+		// dependencies it declares before running its own body, so the require() calls
+		// transformed static imports compile to always find complete exports in
+		// moduleCache. Modules without top-level await keep the exact synchronous path.
+		// require() of a tainted module (CommonJS semantics: no awaiting possible) throws
+		// ERR_REQUIRE_ASYNC_MODULE, as Node does, rather than silently handing back a
+		// promise; dynamic import() of one works and resolves with its exports.
+		// A circular tainted graph does not deadlock: a module whose evaluation is already
+		// in flight (an ancestor) is not awaited again, and the body sees its partial
+		// exports — the same compromise a CommonJS cycle makes.
+		// `deps` are the static imports in source order; path is null for builtins and JSON.
+		type TaintInfo = { tainted: boolean; deps: { spec: string; path: string | null }[] };
+		const NO_TLA: TaintInfo = { tainted: false, deps: [] };
+		const taintMemo = new Map<string, TaintInfo>();
+		// path -> the evaluation promise executeModule() returned for a tainted module.
+		const tlaPendingPromises = new Map<string, Promise<unknown>>();
+		const tlaDone = new Set<string>();
+		// The exact promise objects tainted modules return: require() that gets one back
+		// turns it into ERR_REQUIRE_ASYNC_MODULE instead of leaking the promise.
+		const tlaPromiseTags = new WeakSet<object>();
+		// module -> the dependency its prologue is awaiting right now. Awaiting a module
+		// that is (directly or not) waiting on us would deadlock: that is the cycle guard.
+		// Being merely in flight is not: a parallel import() must still wait for it.
+		const tlaWaitingOn = new Map<string, string>();
+		function waitsOn(from: string, target: string): boolean {
+			let current: string | undefined = from;
+			for (let i = 0; current !== undefined && i <= tlaWaitingOn.size; i++) {
+				if (current === target) return true;
+				current = tlaWaitingOn.get(current);
+			}
+			return false;
+		}
+
+		/** require() as a module calls it: an evaluation promise is never handed back. With
+		 * `commonJs` (not a transformed static import, which may see a cycle's partial
+		 * exports), a module still evaluating, or failed, throws too, as in Node. */
+		function syncRequire(load: (name: string) => unknown, fromFile: string, commonJs: () => boolean) {
+			return (name: string): unknown => {
+				if (commonJs() && typeof name === 'string') {
+					const path = resolveStaticImportPath(name, fromFile);
+					if (path && moduleCache.has(path) && tlaPendingPromises.has(path) && !tlaDone.has(path)) {
+						throw requireAsyncModuleError(name, fromFile);
+					}
+				}
+				const value = load(name);
+				if (value instanceof Promise && tlaPromiseTags.has(value)) {
+					// The caller cannot await it, and one that catches the throw leaves the
+					// evaluation promise orphaned: mark it handled so a plain rejection does not
+					// surface as an unhandledRejection. A process.exit() inside the module still
+					// ends the run with its code. The ESM await path has its own handling.
+					value.catch((e: unknown) => {
+						if (e instanceof ProcessExitError) onRejection(e);
+					});
+					throw requireAsyncModuleError(name, fromFile);
+				}
+				return value;
+			};
+		}
+
+		/** What import() calls: a top-level-await module still evaluating, or failed, is not
+		 * complete in moduleCache, so hand back its evaluation promise instead. */
+		function dynamicRequire(load: (name: string) => unknown, fromFile: string) {
+			return (name: string): unknown => {
+				const path = typeof name === 'string' ? resolveStaticImportPath(name, fromFile) : null;
+				const pending = path && moduleCache.has(path) ? tlaPendingPromises.get(path) : undefined;
+				return pending ?? load(name);
+			};
+		}
+
+		function requireAsyncModuleError(name: string, fromFile: string): Error {
+			const err = new Error(
+				`Cannot require('${name}') from ${fromFile}: the target module uses top-level ` +
+				`await and has no synchronous exports. Use import('${name}') instead.`,
+			) as Error & { code: string };
+			err.code = 'ERR_REQUIRE_ASYNC_MODULE';
+			return err;
+		}
+
+		/** Resolve a static import specifier the way require() would, or null (builtin, JSON, missing). */
+		function resolveStaticImportPath(name: string, fromFile: string): string | null {
+			if (name.startsWith('node:')) return null;
+			if (name.startsWith('file://')) name = decodeURIComponent(name.slice('file://'.length));
+			if (!name.startsWith('.') && !name.startsWith('/') && !name.startsWith('#')) {
+				const m = name.indexOf('--for-');
+				if (m !== -1) name = name.slice(0, m);
+			}
+			const fromDir = dirname(fromFile);
+			try {
+				const resolved = name.startsWith('./') || name.startsWith('../') || name.startsWith('/')
+					? resolveVfsModule(name, fromDir)
+					: name.startsWith('#')
+						? resolvePackageImport(name, fromDir)
+						: resolveNodeModule(name, fromDir);
+				return resolved && !resolved.path.endsWith('.json') ? resolved.path : null;
+			} catch {
+				return null;
+			}
+		}
+
+		// The top-level-await check and the load need the same prepared source and CommonJS
+		// form, so each is made once. Loading a module drops its entry.
+		const sourceMemo = new Map<string, { raw: string; source: string }>();
+		const cjsMemo = new Map<string, { source: string; cjs: string }>();
+
+		function moduleSource(modFilename: string, raw: string): string {
+			const memo = sourceMemo.get(modFilename);
+			if (memo?.raw === raw) return memo.source;
+			const source = fromTypeScript(stripShebang(adaptPackageSource(modFilename, raw)), modFilename);
+			sourceMemo.set(modFilename, { raw, source });
+			return source;
+		}
+
+		function esmToCjs(modFilename: string, source: string): string {
+			const memo = cjsMemo.get(modFilename);
+			if (memo?.source === source) return memo.cjs;
+			const cjs = transformEsmToCjs(source);
+			cjsMemo.set(modFilename, { source, cjs });
+			return cjs;
+		}
+
+		/** Every `from 'x'` and `import 'x'` in the text: it may match inside a string or a
+		 * comment, which only costs a parse, but it does not miss a real static import. */
+		function mayImportTainted(source: string, fromFile: string): boolean {
+			for (const [, , spec] of source.matchAll(/\b(?:from|import)\s*(['"])([^'"\n]+)\1/g)) {
+				const path = resolveStaticImportPath(spec, fromFile);
+				if (path && computeTaint(path).tainted) return true;
+			}
+			return false;
+		}
+
+		/**
+		 * Is this module tainted: does it await at its top level, or statically import
+		 * (transitively) a module that does? `source` is the module's pre-transform
+		 * source when the caller already has it (executeModule); else it is read from
+		 * the VFS. Memoized per path; a cyclic import that comes back around to a module
+		 * still being computed sees the "clean" placeholder — the runtime cycle guard
+		 * (tlaEvaluating) covers what the scan cannot see.
+		 */
+		function computeTaint(modFilename: string, source?: string): TaintInfo {
+			const memo = taintMemo.get(modFilename);
+			if (memo) return memo;
+			const placeholder: TaintInfo = { tainted: false, deps: [] };
+			taintMemo.set(modFilename, placeholder);
+			let result: TaintInfo = placeholder;
+			try {
+				const clean = source !== undefined
+					? source
+					: moduleSource(modFilename, ctx.vfs.readFileString(modFilename));
+				// Only ESM is scanned, and only when it could hold what the scan looks for.
+				// The parse is skipped unless the module itself may await at its top level, or
+				// something it may import is tainted: parsing every module of a large graph
+				// more than doubled its load time.
+				if (shouldTreatAsEsm(clean, modFilename, ctx.vfs) && /\b(?:import|export|await)\b/.test(clean)
+					&& ((/\bawait\b/.test(clean) && mayAwaitAtTopLevel(esmToCjs(modFilename, clean)))
+						|| mayImportTainted(clean, modFilename))) {
+					const info = scanEsmTla(clean);
+					if (info) {
+						let tainted = info.hasTla;
+						const deps = info.imports.map((spec) => {
+							const path = resolveStaticImportPath(spec, modFilename);
+							if (path && computeTaint(path).tainted) tainted = true;
+							return { spec, path };
+						});
+						result = { tainted, deps };
+					}
+				}
+			} catch { /* unreadable or unparseable: treat as clean; executing it surfaces the real error */ }
+			taintMemo.set(modFilename, result);
+			return result;
+		}
+
+		/**
+		 * Evaluate a tainted module's static dependencies before its body runs, in
+		 * source order: tainted ones are awaited, and synchronous ones that come before
+		 * them are loaded first, as ESM evaluation order requires. The body's require()
+		 * calls then find complete exports in moduleCache. A dependency that is waiting
+		 * on this module is a cycle: skipped, and the body sees its partial exports, as
+		 * with a CommonJS cycle.
+		 */
+		async function tlaAwaitDeps(self: string, deps: TaintInfo['deps'], load: (name: string) => unknown): Promise<void> {
+			let last = -1;
+			deps.forEach((d, i) => { if (d.path && computeTaint(d.path).tainted) last = i; });
+			for (const { spec, path } of deps.slice(0, last + 1)) {
+				if (!path || !computeTaint(path).tainted) { load(spec); continue; }
+				if (waitsOn(path, self)) continue;
+				tlaWaitingOn.set(self, path);
+				try {
+					const existing = tlaPendingPromises.get(path);
+					if (existing) await existing;
+					else if (!moduleCache.has(path)) await executeModule(ctx.vfs.readFileString(path), path, path);
+				} finally {
+					tlaWaitingOn.delete(self);
+				}
+			}
+		}
+
 		function executeModule(modSource: string, modFilename: string, cacheAs?: string): unknown {
 			const modDir = dirname(modFilename);
 			// `exports` free variable / initial exports object. Node keeps this
@@ -2337,6 +2548,14 @@ function createNodeRun(
 			(modRequire as unknown as { cache: unknown }).cache = requireCache;
 			(modRequire as unknown as { extensions: unknown }).extensions = requireExtensions;
 
+			// The `require` a module sees (#183). Dynamic import() bypasses this through
+			// __lifoDynamicRequire, the last wrapper parameter.
+			const requireForModule = syncRequire(modRequire, modFilename, () => !isEsModule) as
+				((name: string) => unknown) & { resolve?: unknown; cache?: unknown; extensions?: unknown };
+			requireForModule.resolve = (modRequire as { resolve?: unknown }).resolve;
+			requireForModule.cache = requireCache;
+			requireForModule.extensions = requireExtensions;
+
 			// Override module shim so createRequire returns modRequire (resolves VFS + node_modules too)
 			// Same as the main map's override: a constructable Module class whose
 			// createRequire is this module's scoped require.
@@ -2345,7 +2564,7 @@ function createNodeRun(
 				return createModuleClass(
 					{ executeCjs: nodeCtx.executeCjs },
 					{
-						createRequire: (filename: string | URL) => createRequireAt(filename, modRequire, modModuleMap),
+						createRequire: (filename: string | URL) => createRequireAt(filename, syncRequire(modRequire, modFilename, () => true), modModuleMap),
 						builtinModules: builtinNames,
 						isBuiltin: (s: string) => {
 							const n = s.startsWith('node:') ? s.slice(5) : s;
@@ -2357,18 +2576,23 @@ function createNodeRun(
 			};
 
 			// Registered package adapters may adjust a module's code as it loads (package-adapters.ts).
-			let cleanSource = fromTypeScript(stripShebang(adaptPackageSource(modFilename, modSource)), modFilename);
+			let cleanSource = moduleSource(modFilename, modSource);
 			const isEsModule = shouldTreatAsEsm(cleanSource, modFilename, ctx.vfs);
+			// TLA taint (#183), from the PRE-transform source: a tainted module evaluates
+			// asynchronously and returns a promise (see the machinery above executeModule).
+			const tlaTaint = isEsModule ? computeTaint(modFilename, cleanSource) : NO_TLA;
 			if (isEsModule) {
-				cleanSource = transformEsmToCjs(cleanSource);
+				cleanSource = esmToCjs(modFilename, cleanSource);
 			} else {
 				// CJS modules skip transformEsmToCjs, but still may use dynamic import()
 				// (e.g. pglite's index.cjs → import('fs/promises')). Rewrite those too.
 				cleanSource = rewriteDynamicImports(cleanSource);
 			}
+			sourceMemo.delete(modFilename);
+			cjsMemo.delete(modFilename);
 			// Carry AsyncLocalStorage's stores across this module's awaits (await-context.ts).
 			cleanSource = instrumentAwaits(cleanSource);
-			const wrapped = `(function(${buildWrapperParams(cleanSource)}) {\n${cleanSource}\n})`;
+			const wrapped = `(${tlaTaint.tainted ? 'async ' : ''}function(${buildWrapperParams(cleanSource)}) {\n${cleanSource}\n})`;
 			// Give the eval'd module a real filename in stack traces (CallSite.getFileName).
 			// Tools like caller-path/importFresh (used by cosmiconfig) derive paths from the
 			// call stack and break with anonymous eval frames.
@@ -2393,8 +2617,12 @@ function createNodeRun(
 					}
 				}
 				ctx.stderr.write(`[ESM-FAIL] error at L${lo}-${hi}, showing L${Math.max(1, lo - 25)} to L${hi + 3}:\n`);
+				// Whole lines — a minified bundle hides the culprit past 200 characters —
+				// and the whole reported range marked, not just its two boundary lines.
 				for (let li = Math.max(0, lo - 25); li < Math.min(lines.length, hi + 3); li++) {
-					ctx.stderr.write(`[ESM-FAIL] ${li + 1 === lo || li + 1 === hi ? '>>>' : '   '} L${li + 1}: ${lines[li]?.slice(0, 200)}\n`);
+					const shown = lines[li];
+					// Capped per line: a minified single-line module would otherwise dump megabytes.
+					ctx.stderr.write(`[ESM-FAIL] ${li + 1 >= lo && li + 1 <= hi ? '>>>' : '   '} L${li + 1}: ${shown.length > 4096 ? shown.slice(0, 4096) + '…' : shown}\n`);
 				}
 				err.message = `[${modFilename}] ${err.message}`;
 				throw err;
@@ -2418,59 +2646,106 @@ function createNodeRun(
 			const importMetaUrl = 'file://' + modFilename;
 			const importMeta = { url: importMetaUrl, dirname: modDir, filename: modFilename };
 			const importMetaResolve = (specifier: string) => { throw new Error(`import.meta.resolve('${specifier}') is not supported`); };
-			try {
-				fn(
-					modExports, modRequire, modModule, modFilename, modDir,
-					modConsole, modProcess, Buffer,
-					// Node-like timers: browser setTimeout returns a NUMBER, but Node
-					// returns a Timeout object with unref/ref — packages test
-					// `'unref' in timer` (dnssd-advertise) or call `.unref()` directly,
-					// which throws on a number. The shim's Timer coerces back to the id.
-					runTimers.setTimeout as unknown as typeof setTimeout, runTimers.setInterval as unknown as typeof setInterval,
-					runTimers.clearTimeout as unknown as typeof clearTimeout, runTimers.clearInterval as unknown as typeof clearInterval,
-					global,
-					importMetaUrl, importMeta, importMetaResolve,
-					// window/document/self undefined: node-executed code must see a Node
-					// environment (no DOM), matching real Node — e.g. so Emscripten
-					// (pglite) doesn't mis-detect the browser and mis-resolve data files.
-					undefined, undefined, undefined, NODE_NAVIGATOR,
-					nodeFetch, // fetch (CORS-proxied for known hosts)
-					runSetImmediate, runClearImmediate,
-				);
-			} catch (e) {
-				if (e instanceof ProcessExitError) throw e;
-				const err = e instanceof Error ? e : new Error(String(e));
-				if (!err.message.includes('[/')) {
-					err.message = `[${modFilename}] ${err.message}`;
+			// Call the module wrapper, attributing sync throws to the file. Returns the
+			// wrapper's result: a promise for a top-level-await module (#183), else undefined.
+			const invokeModule = (): unknown => {
+				try {
+					const ret: unknown = fn(
+						modExports, requireForModule, modModule, modFilename, modDir,
+						modConsole, modProcess, Buffer,
+						// Node-like timers: browser setTimeout returns a NUMBER, but Node
+						// returns a Timeout object with unref/ref — packages test
+						// `'unref' in timer` (dnssd-advertise) or call `.unref()` directly,
+						// which throws on a number. The shim's Timer coerces back to the id.
+						runTimers.setTimeout as unknown as typeof setTimeout, runTimers.setInterval as unknown as typeof setInterval,
+						runTimers.clearTimeout as unknown as typeof clearTimeout, runTimers.clearInterval as unknown as typeof clearInterval,
+						global,
+						importMetaUrl, importMeta, importMetaResolve,
+						// window/document/self undefined: node-executed code must see a Node
+						// environment (no DOM), matching real Node — e.g. so Emscripten
+						// (pglite) doesn't mis-detect the browser and mis-resolve data files.
+						undefined, undefined, undefined, NODE_NAVIGATOR,
+						nodeFetch, // fetch (CORS-proxied for known hosts)
+						runSetImmediate, runClearImmediate,
+						undefined, // define
+						dynamicRequire(modRequire, modFilename), // __lifoDynamicRequire: what import() uses (#183)
+					);
+					return ret;
+				} catch (e) {
+					if (e instanceof ProcessExitError) throw e;
+					const err = e instanceof Error ? e : new Error(String(e));
+					if (!err.message.includes('[/')) {
+						err.message = `[${modFilename}] ${err.message}`;
+					}
+					throw err;
 				}
-				throw err;
-			} finally {
+			};
+			// Post-execution bookkeeping, once the body has finished — for a top-level-await
+			// module, once its awaits have settled (#183).
+			const finishModule = (): void => {
+				// Update cache if module.exports was reassigned (not just mutated)
+				if (cacheAs && modModule.exports !== modExports) {
+					moduleCache.set(cacheAs, modModule.exports);
+				}
+
+				// The addon's async calls (bundle.generate(), ...) run on its threads, out of the
+				// run's sight: count them so `vite build` isn't ended mid-bundle.
+				if (wasiLoaderModules) napiWasi.trackExports(modModule.exports);
+
+				// require() of an ES module, as Node 22.12+ returns it: marked __esModule when it has a
+				// default export, so bundled CommonJS (esbuild's __toESM, Babel's interop) takes that
+				// default. Tailwind's CJS build does `new (__toESM(require('magic-string')).default)()`
+				// with magic-string 1.x, which is ESM only.
+				const esmExports = modModule.exports as Record<string, unknown> | null;
+				if (isEsModule && esmExports && typeof esmExports === 'object' && 'default' in esmExports && !('__esModule' in esmExports)) {
+					try { Object.defineProperty(esmExports, '__esModule', { value: true, configurable: true }); } catch { /* frozen */ }
+				}
+			};
+			const restoreGlobals = (): void => {
 				for (const k of Object.keys(savedHelpers)) ga[k] = savedHelpers[k];
 				if (!isRealNode) {
 					ga.process = savedProcess;
 					ga.Buffer = savedBuffer;
 					ga.console = savedConsole;
 				}
+			};
+			if (tlaTaint.tainted) {
+				// #183: the module awaits at its top level, so its wrapper is async and returns a
+				// promise: await its tainted static imports (their exports complete before the body
+				// runs), then the body itself. Globals were swapped in synchronously above and stay
+				// swapped across the awaits; interleaved tainted modules can see each other's
+				// globals — best effort, as with any concurrent evaluation. The promise is tagged so
+				// require() turns it into ERR_REQUIRE_ASYNC_MODULE, and remembered so an importer
+				// awaiting the same dependency waits on THIS evaluation.
+				const cacheKey = cacheAs ?? modFilename;
+				const pending = (async () => {
+					try {
+						await tlaAwaitDeps(cacheKey, tlaTaint.deps, requireForModule);
+						await invokeModule();
+						finishModule();
+						tlaDone.add(cacheKey);
+						return modModule.exports;
+					} finally {
+						restoreGlobals();
+					}
+				})().catch((e: unknown) => {
+					if (e instanceof ProcessExitError) throw e;
+					if (e instanceof Error && e.message.startsWith('[')) throw e; // already attributed (e.g. a dependency's own [file] prefix)
+					const err = e instanceof Error ? e : new Error(String(e));
+					err.message = `[${modFilename}] ${err.message}`;
+					throw err;
+				});
+				Object.defineProperty(pending, '__lifoTla', { value: true, configurable: true });
+				tlaPromiseTags.add(pending);
+				if (cacheAs) tlaPendingPromises.set(cacheAs, pending);
+				return pending;
 			}
-
-			// Update cache if module.exports was reassigned (not just mutated)
-			if (cacheAs && modModule.exports !== modExports) {
-				moduleCache.set(cacheAs, modModule.exports);
+			try {
+				invokeModule();
+			} finally {
+				restoreGlobals();
 			}
-
-			// The addon's async calls (bundle.generate(), ...) run on its threads, out of the
-			// run's sight: count them so `vite build` isn't ended mid-bundle.
-			if (wasiLoaderModules) napiWasi.trackExports(modModule.exports);
-
-			// require() of an ES module, as Node 22.12+ returns it: marked __esModule when it has a
-			// default export, so bundled CommonJS (esbuild's __toESM, Babel's interop) takes that
-			// default. Tailwind's CJS build does `new (__toESM(require('magic-string')).default)()`
-			// with magic-string 1.x, which is ESM only.
-			const esmExports = modModule.exports as Record<string, unknown> | null;
-			if (isEsModule && esmExports && typeof esmExports === 'object' && 'default' in esmExports && !('__esModule' in esmExports)) {
-				try { Object.defineProperty(esmExports, '__esModule', { value: true, configurable: true }); } catch { /* frozen */ }
-			}
-
+			finishModule();
 			return modModule.exports;
 		}
 
@@ -2484,8 +2759,11 @@ function createNodeRun(
 
 		let cleanMainSource = fromTypeScript(stripShebang(source), filename);
 		const isEsm = shouldTreatAsEsm(cleanMainSource, filename, ctx.vfs);
+		// TLA taint (#183), from the PRE-transform source: a tainted entry awaits its
+		// tainted static imports before its body runs (the prologue below).
+		const mainTaint = isEsm ? computeTaint(filename, cleanMainSource) : NO_TLA;
 		if (isEsm) {
-			cleanMainSource = transformEsmToCjs(cleanMainSource);
+			cleanMainSource = esmToCjs(filename, cleanMainSource);
 		} else {
 			// A CommonJS entry may use dynamic import() too, as required modules do (below).
 			cleanMainSource = rewriteDynamicImports(cleanMainSource);
@@ -2595,11 +2873,23 @@ function createNodeRun(
 		const mainImportMetaUrl = 'file://' + filename;
 		const mainImportMeta = { url: mainImportMetaUrl, dirname: dir, filename };
 		const mainImportMetaResolve = (specifier: string) => { throw new Error(`import.meta.resolve('${specifier}') is not supported`); };
+		// The require the entry sees (#183). Dynamic import() bypasses this through
+		// __lifoDynamicRequire.
+		const entryRequire = syncRequire(nodeRequire, filename, () => !isEsm) as
+			((name: string) => unknown) & { resolve?: unknown; cache?: unknown; extensions?: unknown };
+		entryRequire.resolve = (nodeRequire as { resolve?: unknown }).resolve;
+		entryRequire.cache = (nodeRequire as { cache?: unknown }).cache;
+		entryRequire.extensions = (nodeRequire as { extensions?: unknown }).extensions;
 		try {
 			const fn = new Function('return ' + wrapped + `\n//# sourceURL=${filename}`)();
+			// A tainted entry (#183): its tainted static imports are evaluated and awaited
+			// before the body runs, so the body's require() calls find complete exports.
+			if (mainTaint.tainted) {
+				await runWithRejections(runRejections, () => tlaAwaitDeps(filename, mainTaint.deps, nodeRequire));
+			}
 			// Everything the program starts from here carries this run's context (host-rejections.ts).
 			const result = runWithRejections(runRejections, () => fn(
-				exports, nodeRequire, module, filename, dir,
+				exports, entryRequire, module, filename, dir,
 				nodeConsole, process, Buffer,
 				// Node-like timers (Timeout objects with unref/ref) — see executeModule.
 				runTimers.setTimeout as unknown as typeof setTimeout, runTimers.setInterval as unknown as typeof setInterval,
@@ -2609,6 +2899,8 @@ function createNodeRun(
 				undefined, undefined, undefined, NODE_NAVIGATOR,
 				nodeFetch, // fetch (CORS-proxied for known hosts)
 				runSetImmediate, runClearImmediate,
+				undefined, // define
+				dynamicRequire(nodeRequire, filename), // __lifoDynamicRequire: what import() uses (#183)
 			));
 			if (print) printed = { value: result };
 
