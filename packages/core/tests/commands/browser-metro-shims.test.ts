@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CLASSNAME_PATCH_MODULE } from '../../src/commands/system/browser-metro-shims.js';
+import { CLASSNAME_PATCH_MODULE, REANIMATED_SHIM } from '../../src/commands/system/browser-metro-shims.js';
 
 /**
  * The className patch is injected into the preview as source text, so the only
@@ -178,5 +178,53 @@ describe('className patch — RN transform on the deferred style path', () => {
 
   it('accepts the array form of transformOrigin, numbers as px', () => {
     expect(mountStyle({ transformOrigin: [0, '50%', 10] }).transformOrigin).toBe('0px 50% 10px');
+  });
+});
+
+/** Run the injected reanimated shim against minimal react / react-native stand-ins and return its exports. */
+function reanimatedShim(): Record<string, any> {
+  const exports: Record<string, any> = {};
+  const noop = () => undefined;
+  const React = { createElement: noop, forwardRef: (c: unknown) => c, useRef: () => ({ current: null }), useState: (v: unknown) => [v, noop], useEffect: noop, useLayoutEffect: noop, useMemo: (f: () => unknown) => f(), useCallback: (f: unknown) => f, useImperativeHandle: noop, Component: class {}, memo: (c: unknown) => c };
+  const View = () => null;
+  const RN = { View, Text: View, Image: View, ScrollView: View, FlatList: View, Animated: {}, StyleSheet: { flatten: (s: unknown) => s, create: (s: unknown) => s }, Platform: { OS: 'web' } };
+  const req = (name: string) => (name === 'react' ? React : name === 'react-native' ? RN : {});
+  new Function('require', 'exports', 'module', 'global', REANIMATED_SHIM)(req, exports, { exports }, {});
+  return exports;
+}
+
+describe('reanimated shim — layout animations', () => {
+  // Regression: LinearTransition was not exported at all, so
+  // `LinearTransition.duration(220)` threw "Cannot read properties of undefined (reading 'duration')"
+  // and the artboard stayed blank.
+  it('exports the layout transitions', () => {
+    const shim = reanimatedShim();
+    for (const name of ['Layout', 'LinearTransition', 'FadingTransition', 'SequencedTransition', 'JumpingTransition', 'CurvedTransition', 'EntryExitTransition']) {
+      expect(shim[name], name).toBeDefined();
+      expect(shim[name].duration(220).delay(40), name).toBe(shim[name]);
+    }
+  });
+
+  it('exports presets that had no stub', () => {
+    const shim = reanimatedShim();
+    for (const name of ['ZoomInDown', 'ZoomOutUp', 'BounceInDown', 'FlipInEasyX', 'ZoomInEasyDown']) {
+      expect(shim[name], name).toBeDefined();
+    }
+  });
+
+  // Regression: `.easing()` was missing from the builder, so
+  // `FadeInDown.delay(80).duration(500).easing(Easing.out(Easing.cubic))` threw ".easing is not a function".
+  it('chains every builder method, easing included', () => {
+    const shim = reanimatedShim();
+    const built = shim.FadeInDown.delay(80).duration(500).easing(shim.Easing.out(shim.Easing.cubic));
+    expect(built).toBe(shim.FadeInDown);
+    expect(shim.FadeIn.springify().damping(18).stiffness(180).mass(1).withInitialValues({}).withCallback(() => {}).reduceMotion('never').build()).toBe(shim.FadeIn);
+    expect(shim.CurvedTransition.easingX(shim.Easing.linear).easingY(shim.Easing.linear)).toBe(shim.CurvedTransition);
+    expect(shim.EntryExitTransition.entering(shim.FadeIn).exiting(shim.FadeOut)).toBe(shim.EntryExitTransition);
+  });
+
+  it('gives Keyframe the same chainable builder', () => {
+    const shim = reanimatedShim();
+    expect(new shim.Keyframe({ 0: { opacity: 0 }, 100: { opacity: 1 } }).duration(300).delay(50)).toBeDefined();
   });
 });

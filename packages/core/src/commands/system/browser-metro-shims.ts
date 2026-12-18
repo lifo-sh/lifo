@@ -935,8 +935,37 @@ var AnimatedNS = {
   createAnimatedComponent: createAnimatedComponent
 };
 
-// Layout animation stub
-var LayoutStub = { duration: function() { return LayoutStub; }, delay: function() { return LayoutStub; }, springify: function() { return LayoutStub; }, damping: function() { return LayoutStub; }, mass: function() { return LayoutStub; }, stiffness: function() { return LayoutStub; }, overshootClamping: function() { return LayoutStub; }, restDisplacementThreshold: function() { return LayoutStub; }, restSpeedThreshold: function() { return LayoutStub; }, build: function() { return LayoutStub; } };
+// Layout animation stub. Entering/exiting presets and layout transitions never animate here, so each is one
+// chainable object: every builder method returns it. The method list is reanimated's whole builder API
+// (BaseAnimationBuilder + ComplexAnimationBuilder + the transition builders). A method missing from it is a
+// TypeError at render ("...easing is not a function") and a blank artboard.
+var LAYOUT_BUILDER_METHODS = [
+  "duration", "delay", "easing", "springify", "damping", "dampingRatio", "mass", "stiffness", "overshootClamping",
+  "restDisplacementThreshold", "restSpeedThreshold", "energyThreshold", "withInitialValues", "withCallback",
+  "randomDelay", "reduceMotion", "rotate", "reverse", "easingX", "easingY", "easingWidth", "easingHeight",
+  "entering", "exiting", "build"
+];
+var LayoutStub = {};
+LAYOUT_BUILDER_METHODS.forEach(function(name) { LayoutStub[name] = function() { return LayoutStub; }; });
+// new Keyframe({ 0: {...}, 100: {...} }).duration(300): the same chainable object.
+var Keyframe = function() { return LayoutStub; };
+// Every preset and transition reanimated exports. Those with an explicit export below keep it; the loop after the
+// exports fills in the rest, so a screen that imports one (LinearTransition, ZoomInDown, ...) gets the stub and not
+// undefined, whose first .duration() would crash the screen.
+var LAYOUT_ANIMATION_NAMES = [
+  "Layout", "LinearTransition", "FadingTransition", "SequencedTransition", "JumpingTransition", "CurvedTransition", "EntryExitTransition",
+  "FadeIn", "FadeInRight", "FadeInLeft", "FadeInUp", "FadeInDown", "FadeOut", "FadeOutRight", "FadeOutLeft", "FadeOutUp", "FadeOutDown",
+  "BounceIn", "BounceInDown", "BounceInUp", "BounceInLeft", "BounceInRight", "BounceOut", "BounceOutDown", "BounceOutUp", "BounceOutLeft", "BounceOutRight",
+  "FlipInXUp", "FlipInYLeft", "FlipInXDown", "FlipInYRight", "FlipInEasyX", "FlipInEasyY", "FlipOutXUp", "FlipOutYLeft", "FlipOutXDown", "FlipOutYRight", "FlipOutEasyX", "FlipOutEasyY",
+  "StretchInX", "StretchInY", "StretchOutX", "StretchOutY",
+  "ZoomIn", "ZoomInRotate", "ZoomInLeft", "ZoomInRight", "ZoomInUp", "ZoomInDown", "ZoomInEasyUp", "ZoomInEasyDown",
+  "ZoomOut", "ZoomOutRotate", "ZoomOutLeft", "ZoomOutRight", "ZoomOutUp", "ZoomOutDown", "ZoomOutEasyUp", "ZoomOutEasyDown",
+  "SlideInRight", "SlideInLeft", "SlideInUp", "SlideInDown", "SlideOutRight", "SlideOutLeft", "SlideOutUp", "SlideOutDown",
+  "LightSpeedInRight", "LightSpeedInLeft", "LightSpeedOutRight", "LightSpeedOutLeft",
+  "PinwheelIn", "PinwheelOut",
+  "RotateInDownLeft", "RotateInDownRight", "RotateInUpLeft", "RotateInUpRight", "RotateOutDownLeft", "RotateOutDownRight", "RotateOutUpLeft", "RotateOutUpRight",
+  "RollInLeft", "RollInRight", "RollOutLeft", "RollOutRight"
+];
 
 // Gesture stubs
 var GestureDetector = function(props) { return React.createElement(RN.View, null, props.children); };
@@ -1008,6 +1037,8 @@ exports.LightSpeedOutRight = LayoutStub; exports.LightSpeedOutLeft = LayoutStub;
 exports.PinwheelIn = LayoutStub; exports.PinwheelOut = LayoutStub;
 exports.RollInLeft = LayoutStub; exports.RollInRight = LayoutStub;
 exports.RollOutLeft = LayoutStub; exports.RollOutRight = LayoutStub;
+LAYOUT_ANIMATION_NAMES.forEach(function(name) { if (!exports[name]) exports[name] = LayoutStub; });
+exports.Keyframe = Keyframe;
 exports.Animated = AnimatedNS;
 exports.default = Object.assign({}, AnimatedNS, exports);
 exports.__esModule = true;
